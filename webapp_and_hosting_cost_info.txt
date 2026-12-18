@@ -1,0 +1,275 @@
+================================================================================
+9to5withChanchal — WEB APPLICATION OVERVIEW, COMPLETION SCOPE & CLOUD/HOSTING COST
+Prepared for: Team Head (Architecture, Infrastructure & Hosting Budget Review)
+================================================================================
+
+1. EXECUTIVE SUMMARY
+--------------------------------------------------------------------------------
+9to5withChanchal is a full-stack career guidance web application, booking &
+payment platform, in-app 1:1 live video meeting system, and Admin CRM/CMS.
+It is built to convert social-media (Instagram) visitors into paid 1-on-1 career
+guidance bookings while eliminating recurring third-party SaaS costs (such as
+Calendly, external CRM tools, or paid video-conferencing subscriptions).
+
+Key Cost Advantage of Current Architecture:
+- Custom-built React + FastAPI stack (no monthly per-seat SaaS fees).
+- Built-in booking calendar with automated 30-minute buffer & double-booking
+  prevention.
+- Built-in 1:1 live video & screen-sharing room (/meet/<room_code>) using WebRTC.
+- Built-in Admin CRM, CMS, Job Vacancy board, Testimonials moderation, and
+  Revenue/Payment reporting.
+
+
+2. CURRENT WEB-APP ARCHITECTURE & TECH STACK (IMPLEMENTED IN CODEBASE)
+--------------------------------------------------------------------------------
+A. Frontend (`frontend/`)
+- Framework: React 18 + TypeScript + Vite 6 + Tailwind CSS v4
+- Routing & Charts: React Router v7, Recharts (revenue graphs), Lucide icons
+- Pages implemented:
+  * Public Home Page (`/`) — Hero, Services, Who Can Join, Guidance Plans,
+    Interactive Slot & Booking Flow, Job Vacancy Reels, Testimonials + Review
+    Submission, FAQs, Legal Policies, Floating WhatsApp button.
+  * In-App Video Call Room (`/meet/:roomCode`) — Lobby camera/mic preview,
+    1:1 WebRTC video/audio call, screen sharing, in-call text chat, participant
+    status.
+  * PhonePe Payment Callback Page (`/payment/phonepe/callback`)
+  * Admin Login (`/admin/login`), Password Reset (`/admin/reset-password`),
+    and Full Admin Dashboard (`/admin`).
+
+B. Backend (`backend/`)
+- Framework: Python FastAPI + Uvicorn (ASGI) + Pydantic v2
+- Database ORM: SQLAlchemy 2.0 (Async) + Alembic support
+  * Local Development DB: SQLite (`aiosqlite`)
+  * Production-Ready DB: PostgreSQL (`asyncpg` driver already configured in
+    `backend/app/database.py`)
+- Authentication & Security:
+  * HTTP-only JWT cookie authentication (`pyjwt`) + `bcrypt` password hashing
+  * Role-verified Admin APIs and WebSocket host verification
+- Real-Time Video Signaling:
+  * FastAPI WebSocket endpoint (`/ws/meet/{room_code}`) with in-memory room
+    manager (`MeetRoomManager`) and public Google STUN servers.
+- Payments & Webhooks:
+  * PhonePe PG v2 Standard Checkout (OAuth token + checkout + server verification
+    + webhook)
+  * Razorpay Checkout (Order creation + HMAC signature verification + webhook)
+  * Note: Dummy payment confirmation is disabled; bookings confirm only after
+    verified gateway responses.
+- Notifications:
+  * Email via Resend API or SMTP (Zoho / Brevo / Gmail App Password)
+  * WhatsApp via Meta WhatsApp Cloud API (plus zero-cost click-to-chat in CRM)
+  * In-app Admin notification logs stored in database.
+- File Uploads:
+  * Admin CMS image upload (`/api/admin/cms/upload`, max 5 MB PNG/JPG/JPEG/WEBP),
+    currently saved to local `backend/uploads/` and served at `/uploads`.
+
+
+3. WHAT IS BUILT TODAY VS. THE FULLY COMPLETED PRODUCTION WEB-APP
+--------------------------------------------------------------------------------
+3.1 Already Built in the Current Repository:
+- Public Website & Conversion Flow:
+  * Guidance Plans (`Standard Career Pack` ₹149 / 30 min; `Premium Career
+    Mentorship` ₹249 / 60 min)
+  * Enquiry capture + automatic candidate CRM profile creation
+  * Real-time slot selection with temporary slot hold & 30-minute buffer checks
+  * PhonePe & Razorpay checkout verification
+  * Job Vacancy listings with Instagram Reel links & expiry status
+  * Candidate testimonial submission with mandatory admin approval
+- In-App 1:1 Video Room:
+  * Unique per-booking room code (`9to5-<hex>`), camera/mic controls, screen
+    share, live chat, and host/candidate role detection
+- Admin CRM & Business Dashboard:
+  * Live Analytics (Total Enquiries, Bookings, Today's/Upcoming Sessions,
+    Pending Follow-ups, Total Revenue, 7-day & 6-month revenue charts)
+  * Candidate CRM (search, status pipeline New->Contacted->Interested->Booked,
+    private session notes, follow-up reminders, 1-click WhatsApp)
+  * Calendar & Slots (single & bulk slot generation, block/unblock, reschedule,
+    cancel, direct Join Meet button)
+  * Payments & Revenue (transaction tracking, status filtering, refunds, CSV
+    accounting export)
+  * Job Vacancies CRUD, Testimonials moderation, No-code Website CMS,
+    Notification logs, and Admin password management.
+
+3.2 What a "Fully Completed Production Web-App" Includes (Final Mile):
+To take the current working app to a 100% production-hardened, reliable live
+launch for customers, the following cloud/production components are needed:
+1. Managed PostgreSQL Database:
+   - Replace local SQLite file with managed PostgreSQL (e.g., Supabase or Neon)
+     so data is persistent, concurrent-safe, and backed up.
+2. Persistent Media Storage (instead of local container disk):
+   - Host containers (Railway/Render) use ephemeral disks that wipe on redeploy.
+   - Either attach a persistent volume to `/app/uploads` OR connect S3 /
+     Cloudflare R2 / Supabase Storage for Chanchal's uploaded photos & logos.
+3. TURN Relay Server for Reliable Video Calls:
+   - Currently `MeetRoomPage.tsx` uses only Google STUN servers. While STUN
+     works for ~80-85% of connections, ~15-20% of users behind strict mobile
+     carrier NATs or office/college Wi-Fi firewalls require a TURN server so
+     video/audio never fails to connect.
+4. Custom Domain + HTTPS/SSL Everywhere:
+   - Mandatory for browser camera/microphone access (WebRTC requires HTTPS),
+     secure HTTP-only cookies (`COOKIE_SECURE=true`), and payment gateway
+     production approval.
+5. Production Payment Gateway Activation:
+   - Complete PhonePe / Razorpay merchant KYC, switch `PHONEPE_ENV=production`,
+     and register live webhook URLs (`/api/payments/phonepe/webhook` or
+     `/api/payments/razorpay/webhook`).
+6. Verified Email & WhatsApp Setup:
+   - Authenticate custom domain DNS (SPF/DKIM) on Resend or Zoho/Brevo SMTP so
+     booking confirmations land in Inbox (not Spam).
+   - Optionally approve Meta WhatsApp Cloud API templates for automated
+     confirmations.
+7. Operational Readiness:
+   - Keep backend on an always-on single worker initially (because WebSocket
+     room state is in-memory; if scaled to multiple backend replicas later, add
+     Redis pub/sub for WebSocket signaling).
+   - Automated daily DB backups, uptime alerts, and error logging.
+
+
+4. HOSTING & CLOUD COST BREAKDOWN (ESTIMATES FOR PLANNING)
+--------------------------------------------------------------------------------
+Note: Cloud provider pricing fluctuates with USD/INR exchange rates (~₹84-86/USD)
+and traffic volume. The figures below reflect typical real-world monthly budgets.
+
+--------------------------------------------------------------------------------
+TIER 1: LEAN / MVP PRODUCTION LAUNCH (LOWEST COST)
+Best for: Initial launch (up to ~100-300 bookings/month)
+--------------------------------------------------------------------------------
+Component                Recommended Service                 Est. Monthly Cost
+--------------------------------------------------------------------------------
+Frontend Static Hosting  Cloudflare Pages / Netlify / Vercel ₹0 (Free Tier)
+                         (Global CDN, auto SSL, unlimited
+                         or generous bandwidth)
+
+Backend API + WebSocket  Railway Hobby ($5/mo) OR            ₹425 - ₹600 / mo
+(Always-on, no sleep)    Render Starter ($7/mo) OR           ($5 - $7 / mo)
+                         Hetzner / DigitalOcean Droplet ($4-6)
+
+PostgreSQL Database      Supabase Free Tier OR Neon Free     ₹0 (Free Tier)
+                         (500 MB DB - holds ~100k+ records)
+
+CMS Image Storage        Supabase Storage (1 GB Free) OR     ₹0 (Free Tier)
+                         Cloudflare R2 (10 GB Free) OR
+                         VPS local disk with backups
+
+Video Calling (WebRTC)   Google STUN (Free) +                ₹0 (Free Tier)
+                         Metered.ca Free TURN (50 GB/mo)
+                         (covers ~100+ 1:1 video hours/mo)
+
+Transactional Email      Resend Free (3,000 emails/mo) OR    ₹0 (Free Tier)
+                         Brevo Free (300 emails/day)
+
+Uptime Monitoring & SSL  Cloudflare SSL + UptimeRobot Free   ₹0 (Free Tier)
+--------------------------------------------------------------------------------
+TOTAL TIER 1 HOSTING/CLOUD COST:        ~₹425 - ₹600 / month  (~$5 - $7 / mo)
+Domain Name (Amortized, .in or .com):   ~₹65 - ₹100 / month   (~₹800 - ₹1,200/yr)
+--------------------------------------------------------------------------------
+Note: Avoid free-tier backend hosting (like Render Free) for production because
+free instances sleep after 15 min of inactivity, causing 30-50 sec delays on
+payment callbacks/webhooks and dropping active WebRTC WebSocket sessions.
+
+
+--------------------------------------------------------------------------------
+TIER 2: RECOMMENDED FULL PRODUCTION SETUP (RELIABLE & SCALABLE)
+Best for: Active business operations (300 - 2,000+ bookings/month, daily
+video sessions, automated backups & zero downtime tolerance)
+--------------------------------------------------------------------------------
+Component                Recommended Service                 Est. Monthly Cost
+--------------------------------------------------------------------------------
+Frontend + CDN + WAF     Cloudflare Pages / Vercel           ₹0 (Free Tier)
+
+Backend Compute          Railway / Render Standard /         ₹850 - ₹1,500 / mo
+(1-2 vCPU, 1-2 GB RAM)   AWS Lightsail / DigitalOcean VPS    ($10 - $18 / mo)
+
+Managed PostgreSQL       Supabase Pro ($25/mo) OR            ₹0 - ₹2,150 / mo
+(with daily backups)     Neon Launch (~$15-19/mo) OR         (Free tier works early;
+                         Self-managed Postgres on VPS (₹0)   upgrade when scaling)
+
+Object Storage (Media)   Cloudflare R2 / AWS S3              ₹0 - ₹150 / mo
+                                                             ($0 - $2 / mo)
+
+TURN Relay Server        Metered.ca / Cloudflare Calls /     ₹0 - ₹850 / mo
+(Guaranteed video calls) Twilio / Self-hosted Coturn ($4)    ($0 - $10 / mo)
+
+Business Email &         Zoho Mail (hello@yourdomain) +      ₹100 - ₹500 / mo
+Transactional Email      Resend / Brevo
+
+Monitoring & Logs        BetterStack / Sentry (Free/Starter) ₹0 (Free Tier)
+--------------------------------------------------------------------------------
+TOTAL TIER 2 HOSTING/CLOUD COST:
+- Pragmatic Production (VPS/Railway + Neon/Supabase Free + Coturn/TURN + Email):
+  ~₹1,000 - ₹1,800 / month (~$12 - $22 / mo)
+- Full Managed Cloud (Dedicated Managed DB + Managed TURN + App Hosting):
+  ~₹2,500 - ₹4,000 / month (~$30 - $48 / mo)
+--------------------------------------------------------------------------------
+
+
+--------------------------------------------------------------------------------
+TIER 3: HIGH-SCALE / MULTI-MENTOR CLOUD (FUTURE GROWTH)
+Best for: Multiple mentors running concurrent sessions, session recordings,
+horizontal auto-scaling (5,000+ monthly sessions)
+--------------------------------------------------------------------------------
+Component                Cloud Services (AWS / GCP / Managed) Est. Monthly Cost
+--------------------------------------------------------------------------------
+Multi-Instance Backend   AWS ECS / Cloud Run / Render Pro    ₹2,500 - ₹5,000
+Redis (WebSocket PubSub) Upstash / Managed Redis             ₹850 - ₹1,500
+Managed PostgreSQL + HA  AWS RDS / Supabase Pro              ₹2,150 - ₹4,500
+Managed Video/Recording  LiveKit Cloud / Daily.co / Agora    ₹1,500 - ₹5,000+
+S3 + CloudFront + Email  AWS S3, CloudFront, SES/Resend      ₹500 - ₹1,500
+--------------------------------------------------------------------------------
+TOTAL TIER 3 HOSTING/CLOUD COST:        ~₹7,500 - ₹17,500+ / month ($90 - $200+)
+--------------------------------------------------------------------------------
+
+
+5. TRANSACTIONAL & THIRD-PARTY VARIABLE COSTS (PAY-AS-YOU-GO)
+--------------------------------------------------------------------------------
+These costs apply only per actual booking or message sent (no fixed monthly fee):
+
+1. Payment Gateway Fees (PhonePe PG / Razorpay):
+   - Standard domestic rate in India: ~2% per transaction (+ 18% GST on the fee)
+     * On ₹149 Standard Plan -> ~₹3.52 fee (Net received: ~₹145.48)
+     * On ₹249 Premium Plan  -> ~₹5.88 fee (Net received: ~₹243.12)
+   - Note: Some UPI merchant plans offer lower or zero MDR depending on
+     negotiated PhonePe/Razorpay merchant terms.
+
+2. WhatsApp Notifications:
+   - Option A (Free): Floating WhatsApp button & CRM 1-click WhatsApp links
+     (`wa.me`) -> ₹0 cost.
+   - Option B (Automated API via Meta WhatsApp Cloud API):
+     * User-initiated/service replies within 24 hrs: Free.
+     * Business-initiated Utility Templates (booking confirmation/reminder):
+       Charged per delivered message per Meta India rate card (~₹0.12 - ₹0.15
+       per utility template message; marketing messages higher if used).
+     * For 200 bookings/month (2 automated messages each), cost is ~₹50-₹60/mo.
+
+
+6. COST COMPARISON: CUSTOM WEB-APP VS. BUYING THIRD-PARTY SAAS TOOLS
+--------------------------------------------------------------------------------
+If the same features were assembled with commercial SaaS subscriptions instead:
+- Website Builder + CMS (Webflow / Wix Business):      ~₹1,200 - ₹2,500 / mo
+- Booking & Buffer Scheduling (Calendly Pro):          ~₹850 - ₹1,000 / mo
+- Video Conferencing Host License (Zoom Pro / GSuite): ~₹1,200 - ₹1,400 / mo
+- Candidate CRM (HubSpot / Zoho CRM):                  ~₹1,500 - ₹3,000 / mo
+--------------------------------------------------------------------------------
+Estimated SaaS Equivalent Cost:                        ~₹4,750 - ₹7,900 / mo
+Our Custom Web-App Hosting Cost (Tier 1 / Lean Tier 2): ~₹500 - ₹1,500 / mo
+Estimated Monthly Savings:                             ~₹3,500 - ₹6,400 / mo
+--------------------------------------------------------------------------------
+
+
+7. SUMMARY RECOMMENDATION FOR THE TEAM HEAD
+--------------------------------------------------------------------------------
+1. Recommended Starting Cloud Setup (Best ROI):
+   - Frontend: Cloudflare Pages (₹0/mo)
+   - Backend: Railway Hobby or a small DigitalOcean/Hetzner VPS (~₹450-₹600/mo)
+   - Database & Storage: Supabase Free Tier PostgreSQL + Storage (₹0/mo initially)
+   - Video Relay (TURN): Metered.ca Free Tier (50 GB/mo = ₹0/mo)
+   - Email: Resend Free Tier (₹0/mo)
+   - Total Fixed Infra Budget Needed to Go Live: ~₹500 - ₹700 / month
+     (plus ~₹1,000/year once for domain registration, and ~2% gateway fee per
+     paid booking).
+
+2. When Traffic Grows (>300-500 bookings/month or daily heavy video usage):
+   - Upgrade Backend + Managed PostgreSQL + Dedicated TURN server to Tier 2
+     (~₹1,500 - ₹3,000 / month).
+   - At just 15-20 Standard/Premium bookings per month, the platform revenue
+     already covers the entire monthly hosting and cloud bill.
+================================================================================

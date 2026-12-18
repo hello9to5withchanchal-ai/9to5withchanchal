@@ -1,0 +1,137 @@
+================================================================================
+9to5withChanchal — PAYTM PAYMENT GATEWAY WORKFLOW
+================================================================================
+
+Overview
+--------
+The application uses Paytm Payment Gateway (JS Checkout + Initiate Transaction
+API v1 + Order Status API v3 + Checksum verification) configured via
+`backend/.env`. Dummy/mock payment confirmations are disabled; a booking is only
+marked "Confirmed" after the backend verifies a valid `TXN_SUCCESS` response or
+signed Paytm callback/webhook.
+
+
+1. Gateway Availability Check (Frontend Startup)
+------------------------------------------------
+- On load, the frontend fetches `GET /api/public/site`.
+- The response includes `paytm_configured` (`true` when `PAYTM_MID` and
+  `PAYTM_MERCHANT_KEY` are set in `backend/.env`).
+- In `frontend/src/components/public/SchedulePreviewSection.tsx`, checkout is
+  enabled only when `paytm_configured` is `true`.
+
+
+2. Step 1 — Candidate Details & Pending Booking (15-Minute Slot Hold)
+--------------------------------------------------------------------
+When the user fills in their details, selects a plan ("standard" = Rs. 149 /
+"premium" = Rs. 249, or `SiteSettings.session_charge_inr` fallback), picks an
+available slot, accepts the cancellation policy, and clicks Pay:
+
+- Frontend calls: `POST /api/bookings`
+- Backend (`backend/app/routers/bookings.py` -> `create_booking`):
+  1. Finds or creates the `Candidate` record (sets status to "Interested" if it
+     was "New") and creates an `Enquiry` record (`source="booking_flow"`).
+  2. Locks the selected `TimeSlot` row (`FOR UPDATE` on PostgreSQL) and
+     validates:
+       - Slot exists, is not in the past, and is available / not booked.
+       - No other Confirmed booking or active non-expired Pending hold exists
+         on that slot, and the 30-minute buffer gap around adjacent sessions
+         (`slot_buffer.py`) is respected.
+  3. Creates a `Booking` row with:
+       - `status = "Pending"`
+       - `hold_expires_at = now + 15 minutes`
+       - `meet_room_code = "9to5-<random_hex>"`
+       - `amount_inr` based on plan/settings.
+
+
+3. Step 2 — Paytm Initiate Transaction & JS Checkout Modal
+----------------------------------------------------------
+1. Create Order (`POST /api/payments/paytm/create-order?booking_id=...`):
+   - Validates booking is not Confirmed, Cancelled, or on a booked slot.
+   - Generates a unique `order_id` (`PTM9TO5_<booking_id>_<hex>`).
+   - Builds `callbackUrl` pointing to the backend callback route:
+     `<backend_base>/api/payments/paytm/callback?booking_id=...&order_id=...&frontend_base=...`
+   - Calls `create_paytm_transaction()` (`backend/app/services/paytm_service.py`):
+       * Signs the request `body` using `paytmchecksum.generateSignature()` with
+         `PAYTM_MERCHANT_KEY`.
+       * Sends `POST <PAYTM_HOST>/theia/api/v1/initiateTransaction?mid=<MID>&orderId=<order_id>`
+         where `<PAYTM_HOST>` is `https://securestage.paytmpayments.com` (staging)
+         or `https://securegw.paytmpayments.com` (production).
+       * Receives `txnToken` from Paytm.
+   - Saves a `Payment` record (`gateway="paytm"`, `status="Pending"`).
+   - Returns `{ booking_id, order_id, txn_token, mid, amount, amount_inr, currency, checkout_js_url }`.
+
+2. Paytm CheckoutJS Modal (`SchedulePreviewSection.tsx`):
+   - Dynamically loads `checkout_js_url`:
+     `<PAYTM_HOST>/merchantpgpui/checkoutjs/merchants/<PAYTM_MID>.js`
+   - Calls `window.Paytm.CheckoutJS.init(config)` with `merchant.redirect = false`
+     and `window.Paytm.CheckoutJS.invoke()` to open the Paytm payment popup
+     (UPI, Cards, NetBanking, Paytm Wallet).
+   - If the user closes the popup (`APP_CLOSED` / `SESSION_EXPIRED`), the
+     15-minute slot hold remains active until `hold_expires_at`.
+
+
+4. Step 3 — Verification, Callback & Webhook Security
+-----------------------------------------------------
+1. Primary In-App Verification (`POST /api/payments/paytm/verify`):
+   - Triggered automatically by `handler.transactionStatus` in CheckoutJS (or
+     from `PaytmCallbackPage.tsx` after a redirect).
+   - If the `Payment` is already `"Success"`, returns `"Confirmed"` immediately.
+   - Otherwise calls `get_paytm_order_status(order_id)` (`POST /v3/order/status`
+     signed with `paytmchecksum.generateSignature()`):
+       * `TXN_SUCCESS`: calls `_confirm_booking_payment()`.
+       * `TXN_FAILURE`: marks `Payment.status = "Failed"` and saves reason.
+       * Any other state (`PENDING`): returns `"Pending"` so status can be
+         re-checked.
+
+2. Backend Callback (`POST /api/payments/paytm/callback`):
+   - Receives Paytm's form POST (or JSON) callback.
+   - Verifies `CHECKSUMHASH` via `verify_paytm_checksum()`.
+   - Updates payment/booking status (`TXN_SUCCESS` / `TXN_FAILURE`), then
+     redirects (`303 See Other`) the browser to:
+     `<frontend_base>/payment/paytm/callback?booking_id=...&order_id=...`.
+
+3. Server-to-Server Webhook (`POST /api/payments/paytm/webhook`):
+   - Verifies checksum (`head.signature` for JSON or `CHECKSUMHASH` for form).
+   - Confirms booking idempotently on `TXN_SUCCESS` or marks `Failed` on
+     `TXN_FAILURE`.
+
+
+5. Step 4 — Booking Confirmation & Notifications (`_confirm_booking_payment`)
+-----------------------------------------------------------------------------
+Located in `backend/app/routers/bookings.py`:
+1. Idempotency check: if `payment.status == "Success"`, returns the booking
+   without duplicating updates or notifications.
+2. Final concurrency & 30-minute buffer check against other Confirmed bookings
+   on the same date.
+3. Updates database atomically:
+     * `payment.status = "Success"`, saves Paytm `txnId` & `paid_at`
+     * `booking.status = "Confirmed"`, clears `hold_expires_at`
+     * `slot.is_booked = True`
+     * `candidate.status = "Booked"`, `candidate.follow_up_done = True`
+4. Sends notifications via `log_and_notify()` (`notification_service.py`):
+     * Unread in-app notification for Admin Dashboard.
+     * Confirmation email (SMTP / Resend) and optional WhatsApp message to
+       both admin and candidate with `<FRONTEND_URL>/meet/<meet_room_code>`.
+
+
+6. Step 5 — Unpaid Form / Abandoned Checkout Follow-Up Reminder
+---------------------------------------------------------------
+Located in `backend/app/services/reminder_service.py` (started in `main.py`):
+- Background loop polls every `UNPAID_REMINDER_POLL_SECONDS` (default: 5s).
+- Checks candidates who submitted an `Enquiry` or created a `Pending` `Booking`
+  within the last 24 hours, waited at least `UNPAID_REMINDER_DELAY_SECONDS`
+  (currently 10s for testing), and still have no Confirmed/Completed booking
+  or Success payment.
+- Sends a one-time follow-up email logged in `NotificationLog`
+  (`event_type="unpaid_booking_reminder"`).
+
+
+7. Key Files Reference
+----------------------
+- Paytm API & Checksum Service: `backend/app/services/paytm_service.py`
+- Booking & Payment Routes: `backend/app/routers/bookings.py`
+- Slot Buffer Rules: `backend/app/services/slot_buffer.py`
+- Notifications & Unpaid Reminders: `backend/app/services/notification_service.py`, `backend/app/services/reminder_service.py`
+- Database Models & Schemas: `backend/app/models.py`, `backend/app/schemas.py`
+- Frontend Checkout UI: `frontend/src/components/public/SchedulePreviewSection.tsx`
+- Frontend Callback Page: `frontend/src/pages/PaytmCallbackPage.tsx`

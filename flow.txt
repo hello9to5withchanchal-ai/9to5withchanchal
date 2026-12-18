@@ -1,0 +1,183 @@
+================================================================================
+9to5withChanchal — END-TO-END USER & ADMIN WORKFLOW (flow.txt)
+================================================================================
+
+OVERVIEW
+--------
+9to5withChanchal is a 1-on-1 career guidance platform with:
+  1. Public Website & Session Booking (`/`)
+  2. Candidate Account Portal (`/login`, `/account`)
+  3. UPI QR Payment + Admin Verification Workflow
+  4. Built-In 1-on-1 Live Video Room (`/meet/:roomCode`)
+  5. Admin CRM, Calendar, Payments & CMS Dashboard (`/admin/login`, `/admin`)
+
+
+================================================================================
+PART 1: USER (CANDIDATE) FLOW
+================================================================================
+
+1. Landing & Exploration (`/`)
+-----------------------------
+- Frontend loads initial bundle via:
+  * `GET /api/public/site` (brand settings, services, FAQs, `upi_configured`)
+  * `GET /api/public/slots` (upcoming open slots with 30-min buffer checks)
+  * `GET /api/public/jobs` (published, non-expired job vacancies + Instagram Reels)
+  * `GET /api/public/testimonials` (admin-approved candidate reviews)
+  * `GET /api/user/auth/me` (silently checks if user is already signed in)
+- User browses Guidance Plans:
+  * Standard Career Pack — ₹149 (30 mins)
+  * Premium Career Mentorship — ₹249 (60 mins)
+- User can also view Job Reels, read FAQs/Policies, submit a Testimonial
+  (`POST /api/public/testimonials`, stays hidden until Admin approves), or
+  message via the Floating WhatsApp button.
+
+
+2. Optional: User Account Sign Up / Sign In (`/login` & `/account`)
+------------------------------------------------------------------
+- From the Navbar (**Sign In** / **My Account**), user opens `/login`:
+  * **Create Account** (`POST /api/user/auth/register`): enters Full Name, Phone,
+    Email, Password. Automatically links any existing `Candidate` record with
+    the same email so previous bookings & payments appear immediately.
+  * **Sign In** (`POST /api/user/auth/login`): sets an HTTP-only `chanchal_user_token`
+    JWT cookie (`role="user"`).
+- When signed in on `/`:
+  * The booking form auto-prefills Full Name, Email, and Phone.
+- On `/account` (`GET /api/user/dashboard`):
+  * **My Meetings tab**: lists all bookings (`Confirmed`, `Pending`, `Completed`,
+    `Cancelled`) with date, time, duration, and a **Join Live Session** button
+    (`/meet/<meet_room_code>`) + **Copy Link** for confirmed sessions.
+  * **Payment History tab**: lists all transactions with date, service,
+    Order ID, UTR / Payment ID, amount (`₹`), and status (`Pending`, `Success`,
+    `Failed`, `Refunded`).
+
+
+3. Slot Selection & Booking Hold (`#schedule`)
+----------------------------------------------
+- User picks a Plan (30m ₹149 or 60m ₹249), selects an available Date & Time
+  Slot, fills in Full Name, Phone, Email, Education, and Career Problem, and
+  accepts the Cancellation & Rescheduling Policy.
+- Two paths from here:
+  A) **Save My Enquiry Only (Book Later)**:
+     * Calls `POST /api/public/enquiries` -> saves `Candidate` + `Enquiry`
+       without reserving a slot.
+  B) **Pay ₹149 / ₹249 via UPI QR**:
+     1. Calls `POST /api/bookings`:
+        - Creates/updates `Candidate` and `Enquiry`.
+        - Checks slot availability and enforces the **30-minute buffer gap**
+          between adjacent sessions (`slot_buffer.py`).
+        - Creates a `Booking` with `status="Pending"`, a 15-minute temporary
+          `hold_expires_at`, and a unique `meet_room_code` (`9to5-<hex>`).
+     2. Calls `POST /api/payments/upi/create-order?booking_id=...`:
+        - Reads `SiteSettings.upi_id` & `upi_payee_name`.
+        - Builds the locked-amount UPI URI:
+          `upi://pay?pa=<upi_id>&pn=<name>&am=<amount>.00&cu=INR&tn=9to5 Session #<id>`
+        - Generates an SVG QR code (`data:image/svg+xml;base64,...`) and creates
+          a `Payment` row (`gateway="upi_qr"`, `status="Pending"`).
+
+
+4. UPI QR Payment & UTR Submission
+----------------------------------
+- User scans the QR code with any UPI app (Google Pay, PhonePe, Paytm, BHIM),
+  or taps **Open UPI App** on mobile, and completes the ₹149 / ₹249 payment.
+- User enters their **12-digit UPI Reference / UTR Number** and clicks
+  **I Have Paid — Submit for Confirmation**:
+  * Calls `POST /api/payments/upi/submit`.
+  * Saves `Payment.razorpay_payment_id = <utr_number>` (rejects duplicate UTRs),
+    extends the slot hold to 60 minutes while awaiting verification, and sends an
+    urgent notification + email (`upi_payment_submitted`) to Admin.
+  * Screen updates to **"Confirmation Email Within 5 Minutes"** with Booking ID,
+    UTR reference, held slot, and a link to `/account` to track live status.
+
+
+5. Confirmation Email & Live Video Call (`/meet/:roomCode`)
+-----------------------------------------------------------
+- Once Admin approves the payment (see Part 2, Step 4):
+  * User receives a confirmation email containing payment receipt details and
+    their direct video room link: `https://<domain>/meet/<meet_room_code>`.
+  * Booking also updates to **Confirmed** inside `/account`.
+- At session time, user opens `/meet/<meet_room_code>`:
+  * Requires signed-in `chanchal_user_token` (matching the booking's candidate)
+    or `chanchal_admin_token`, `Booking.status == "Confirmed"`, and current IST
+    time within `[start - 15 mins, end + 30 mins]`.
+  * Lobby previews camera & mic; clicking **Join Live Session Now** connects
+    via WebSocket signaling (`/ws/meet/<room_code>`) and WebRTC peer-to-peer
+    video/audio, screen sharing, and live in-room chat.
+
+
+6. Automated Unpaid Follow-Up Reminder & Hold Cleanup (`reminder_service.py`)
+-----------------------------------------------------------------------------
+- Background loop cleans up expired `Pending` bookings whose 15-minute slot hold
+  elapsed without a submitted UTR (marking them `Cancelled` so stale holds
+  never clutter Admin).
+- For unpaid enquiries / pending bookings without a submitted UTR, sends a
+  one-time reminder email after `UNPAID_REMINDER_DELAY_SECONDS` (excluding
+  candidates who have already submitted a UTR for verification).
+
+
+================================================================================
+PART 2: ADMIN (CHANCHAL) FLOW
+================================================================================
+
+1. Admin Authentication (`/admin/login`)
+----------------------------------------
+- Admin signs in via `POST /api/auth/login` (`chanchal_admin_token` HTTP-only
+  JWT cookie, separate from user accounts).
+- Supports **Forgot Password** (`/api/auth/forgot-password` -> `/admin/reset-password`)
+  and **Change Password** in **Admin Settings**.
+
+
+2. Initial One-Time Setup (**Website CMS** tab)
+----------------------------------------------
+- In `/admin` -> **Website CMS**:
+  * Enter **UPI ID (for QR Code Payments)** and **UPI Payee Display Name**
+    (required for UPI QR checkout to become **Active** on the booking form).
+  * Set **WhatsApp Number**, **Contact Email**, **Instagram URL**, session
+    charges (`session_charge_inr`), policies, services, and FAQs.
+
+
+3. Managing Slots & Bookings (**Bookings & Calendar** tab)
+----------------------------------------------------------
+- Create single slots or **Bulk Generate Slots** across date ranges (`POST /api/admin/slots/bulk`).
+  The backend automatically enforces the **30-minute buffer gap** between slots.
+- Block/unblock available slots, view upcoming/confirmed/pending bookings,
+  reschedule a booking (automatically notifies candidate with updated date/time
+  & `/meet/...` link), cancel a booking, or click **Join Meet** to enter
+  `/meet/<room_code>` as Host.
+
+
+4. Verifying UPI Payments & Sending Confirmation (**Payments & Revenue** tab)
+-----------------------------------------------------------------------------
+- When a user submits a UPI UTR, Admin receives an email & unread in-app bell
+  notification (`upi_payment_submitted`) with the amount, candidate name, and UTR.
+- Admin checks their UPI app/bank statement for the credit, then opens
+  `/admin` -> **Payments & Revenue** (filterable by `Pending`, `Success`,
+  `Failed`, `Refunded`):
+  * **Click `Approve & Send Email`** (`POST /api/admin/payments/{id}/approve`):
+    - Marks `Payment.status = "Success"` and sets `paid_at`.
+    - Marks `Booking.status = "Confirmed"`, clears `hold_expires_at`, and
+      marks `TimeSlot.is_booked = True`.
+    - Updates `Candidate.status = "Booked"`, `follow_up_done = True`.
+    - Sends the **confirmation email** (and optional WhatsApp) to the candidate
+      with payment confirmation + `/meet/<meet_room_code>` link.
+  * **Click `Reject`** (`POST /api/admin/payments/{id}/reject`):
+    - Marks `Payment.status = "Failed"`, cancels the pending booking, frees the
+      time slot, and emails the candidate with the rejection reason.
+  * **Click `Mark Refunded`** (`POST /api/admin/payments/{id}/refund`):
+    - Marks a successful payment as `Refunded` with an optional reason.
+- Click **Export CSV** (`GET /api/admin/payments/export`) for accounting reports.
+
+
+5. CRM, Overview, Jobs, Testimonials & Notifications
+----------------------------------------------------
+- **Overview**: Live KPI cards (Total Enquiries, Bookings, Today's/Upcoming
+  Sessions, Pending Follow-ups, Total Revenue) + 7-day & 6-month revenue charts.
+- **Candidate CRM**: Search candidates, track pipeline (`New -> Contacted ->
+  Interested -> Booked -> Not Interested`), save private session notes, set
+  follow-up reminders, and open 1-click WhatsApp chats (`wa.me`).
+- **Job Vacancies**: Create/publish/unpublish job listings with Instagram Reel
+  links and expiry dates.
+- **Testimonials**: Approve or reject candidate-submitted reviews before they
+  appear publicly.
+- **Notifications**: View delivery logs (`sent` / `skipped` / `failed`) for
+  booking confirmations, UPI alerts, reschedules, and unpaid reminders.
+- **Admin Settings**: Update admin password (`/api/auth/change-password`).

@@ -1,0 +1,69 @@
+Hosting 9to5withChanchal on Free GCP (Option B: Cloud Run + Firebase Hosting + Supabase)
+
+1. Architecture (Always Free Quotas)
+- Frontend: Firebase Hosting (Spark Free plan, auto SSL + custom domain CDN) -> `firebase.json`
+- Backend: Cloud Run (Always Free in Tier 1 region e.g. `us-central1`) -> `backend/Dockerfile`
+- Database: Supabase PostgreSQL (Free Tier, use the Session Pooler IPv4 URI)
+
+2. Important Notes for Cloud Run + Supabase
+- Use `--max-instances=1` and `--session-affinity` on Cloud Run so WebRTC `/ws/meet/:roomCode`
+  participants stay on the same instance.
+- Cloud Run containers have an ephemeral filesystem, so images uploaded via Admin CMS
+  (`/api/admin/cms/upload`) are cleared on container restarts unless you paste an external
+  image URL (e.g. Supabase Storage public URL).
+- In Supabase Dashboard -> Connect -> Session Pooler, copy the IPv4 pooler URI and URL-encode
+  special characters in your password (e.g. `@` -> `%40`).
+- Cross-origin auth cookies automatically use `SameSite=None; Secure` when `COOKIE_SECURE=true`.
+
+3. Backend Deploy (Google Cloud Run)
+1) Install gcloud CLI and authenticate:
+   gcloud auth login
+   gcloud init
+   gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
+
+2) Deploy `backend/` to Cloud Run (`us-central1` is Tier 1 Always Free):
+   gcloud run deploy nine-to-five-api \
+     --source ./backend \
+     --region us-central1 \
+     --allow-unauthenticated \
+     --min-instances 0 \
+     --max-instances 1 \
+     --session-affinity \
+     --cpu-throttling \
+     --memory 512Mi \
+     --timeout 3600 \
+     --set-env-vars "ENVIRONMENT=production,COOKIE_SECURE=true,FRONTEND_URL=https://YOUR_DOMAIN_OR_WEB_APP,ALLOWED_ORIGINS=https://YOUR_DOMAIN_OR_WEB_APP,https://YOUR_FIREBASE_PROJECT.web.app"
+
+3) Set your secret env vars in Cloud Run (Cloud Run -> Edit & Deploy New Revision -> Variables & Secrets):
+   - DATABASE_URL=postgresql+asyncpg://postgres.YOUR_PROJECT:YOUR_URL_ENCODED_PASSWORD@aws-0-REGION.pooler.supabase.com:5432/postgres
+   - JWT_SECRET_KEY=<long-random-64-char-secret>
+   - DEFAULT_ADMIN_EMAIL=chanchal
+   - DEFAULT_ADMIN_PASSWORD=<strong-admin-password>
+   - RAZORPAY_KEY_ID=<rzp_test_or_rzp_live>
+   - RAZORPAY_KEY_SECRET=<razorpay_secret>
+   - RAZORPAY_WEBHOOK_SECRET=<razorpay_webhook_secret>
+   - SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASSWORD (or RESEND_API_KEY)
+
+   Copy the deployed Cloud Run URL (e.g. `https://nine-to-five-api-xxxx-uc.a.run.app`).
+
+4. Frontend Deploy (Firebase Hosting)
+1) Install Firebase CLI and login:
+   npm install -g firebase-tools
+   firebase login
+   firebase use --add   # select or create your Firebase project
+
+2) Build the frontend pointing to your Cloud Run URL:
+   cd frontend
+   VITE_API_BASE_URL=https://nine-to-five-api-xxxx-uc.a.run.app npm run build
+   cd ..
+
+3) Deploy to Firebase Hosting:
+   firebase deploy --only hosting
+
+5. Connect Your Custom Domain & Razorpay
+1) In Firebase Console -> Hosting -> Add custom domain:
+   Follow the DNS TXT/A record instructions at your domain registrar. Firebase provisions SSL automatically.
+2) Update Cloud Run `FRONTEND_URL` and `ALLOWED_ORIGINS` to include `https://yourdomain.com` and `https://www.yourdomain.com`.
+3) In Razorpay Dashboard -> Webhooks, set webhook URL to:
+   `https://nine-to-five-api-xxxx-uc.a.run.app/api/payments/razorpay/webhook`
+   with events `payment.captured` and `payment.failed`.

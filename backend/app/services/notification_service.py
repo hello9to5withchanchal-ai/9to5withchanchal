@@ -1,0 +1,173 @@
+import asyncio
+from email.message import EmailMessage
+import smtplib
+import httpx
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.config import settings
+from app.models import NotificationLog
+
+
+def _send_smtp_sync(to_email: str, subject: str, body: str) -> None:
+    msg = EmailMessage()
+    msg["From"] = settings.EMAIL_FROM
+    msg["To"] = to_email
+    msg["Subject"] = subject
+    msg.set_content(body)
+
+    with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
+        server.starttls()
+        if settings.SMTP_USER and settings.SMTP_PASSWORD:
+            server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+        server.send_message(msg)
+
+
+async def send_email(to_email: str, subject: str, body: str) -> str:
+    if not to_email:
+        return "skipped_no_recipient"
+
+    if settings.RESEND_API_KEY:
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                resp = await client.post(
+                    "https://api.resend.com/emails",
+                    headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}"},
+                    json={
+                        "from": settings.EMAIL_FROM,
+                        "to": [to_email],
+                        "subject": subject,
+                        "text": body,
+                    },
+                )
+            return "sent" if resp.status_code in (200, 201) else f"failed:{resp.status_code}"
+        except Exception:
+            return "failed"
+
+    if settings.SMTP_HOST:
+        try:
+            await asyncio.to_thread(_send_smtp_sync, to_email, subject, body)
+            return "sent"
+        except Exception:
+            return "failed"
+
+    return "skipped_unconfigured"
+
+
+async def send_whatsapp_message(to_phone: str, message_text: str) -> str:
+    digits = "".join(ch for ch in (to_phone or "") if ch.isdigit())
+    if not digits:
+        return "skipped_no_recipient"
+    if len(digits) == 10:
+        digits = "91" + digits
+
+    if not settings.WHATSAPP_CLOUD_TOKEN or not settings.WHATSAPP_PHONE_NUMBER_ID:
+        return "skipped_unconfigured"
+
+    url = f"https://graph.facebook.com/v21.0/{settings.WHATSAPP_PHONE_NUMBER_ID}/messages"
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": digits,
+        "type": "text",
+        "text": {"body": message_text},
+    }
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            resp = await client.post(
+                url,
+                headers={"Authorization": f"Bearer {settings.WHATSAPP_CLOUD_TOKEN}"},
+                json=payload,
+            )
+        return "sent" if resp.status_code in (200, 201) else f"failed:{resp.status_code}"
+    except Exception:
+        return "failed"
+
+
+async def log_and_notify(
+    db: AsyncSession,
+    *,
+    event_type: str,
+    admin_subject: str,
+    admin_message: str,
+    candidate_email: str = "",
+    candidate_phone: str = "",
+    candidate_subject: str = "",
+    candidate_message: str = "",
+    admin_email: str = "",
+    admin_phone: str = "",
+) -> None:
+    # 1. Always create in-app admin notification
+    db.add(
+        NotificationLog(
+            event_type=event_type,
+            recipient_type="admin",
+            channel="in_app",
+            recipient="admin_dashboard",
+            subject=admin_subject,
+            message=admin_message,
+            delivery_status="unread",
+            is_read=False,
+        )
+    )
+
+    target_admin_email = admin_email or settings.ADMIN_NOTIFICATION_EMAIL or settings.DEFAULT_ADMIN_EMAIL
+    if target_admin_email:
+        email_status = await send_email(target_admin_email, admin_subject, admin_message)
+        db.add(
+            NotificationLog(
+                event_type=event_type,
+                recipient_type="admin",
+                channel="email",
+                recipient=target_admin_email,
+                subject=admin_subject,
+                message=admin_message,
+                delivery_status=email_status,
+                is_read=True,
+            )
+        )
+
+    target_admin_phone = admin_phone or settings.ADMIN_WHATSAPP_NUMBER
+    if target_admin_phone:
+        wa_status = await send_whatsapp_message(target_admin_phone, admin_message)
+        db.add(
+            NotificationLog(
+                event_type=event_type,
+                recipient_type="admin",
+                channel="whatsapp",
+                recipient=target_admin_phone,
+                subject=admin_subject,
+                message=admin_message,
+                delivery_status=wa_status,
+                is_read=True,
+            )
+        )
+
+    if candidate_email and candidate_message:
+        c_email_status = await send_email(candidate_email, candidate_subject or admin_subject, candidate_message)
+        db.add(
+            NotificationLog(
+                event_type=event_type,
+                recipient_type="candidate",
+                channel="email",
+                recipient=candidate_email,
+                subject=candidate_subject or admin_subject,
+                message=candidate_message,
+                delivery_status=c_email_status,
+                is_read=True,
+            )
+        )
+
+    if candidate_phone and candidate_message:
+        c_wa_status = await send_whatsapp_message(candidate_phone, candidate_message)
+        db.add(
+            NotificationLog(
+                event_type=event_type,
+                recipient_type="candidate",
+                channel="whatsapp",
+                recipient=candidate_phone,
+                subject=candidate_subject or admin_subject,
+                message=candidate_message,
+                delivery_status=c_wa_status,
+                is_read=True,
+            )
+        )
+
+    await db.commit()

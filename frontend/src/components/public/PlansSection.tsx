@@ -13,28 +13,120 @@ export function PlansSection({ settings, onSelectPlan }: PlansSectionProps) {
   const std = plans[0];
   const prem = plans[1];
 
+  const mobileBullets: Record<PlanId, string[]> = {
+    standard: ['Career Direction', 'Resume Review', 'Job Search Tips', 'Q&A Support'],
+    premium: ['Deep Guidance', 'Mock Interview', 'Resume + Profile', '15-Day Follow-up'],
+  };
+
   return (
-    <section id="plans" className="border-y border-[var(--border)] bg-white py-16 lg:py-20">
-      <div className="mx-auto max-w-6xl px-4 sm:px-6">
-        <Reveal className="mb-8 max-w-3xl">
-          <p className="mb-2 text-[11px] font-extrabold uppercase tracking-[2px] text-[var(--gold)]">
+    <section id="plans" className="border-y border-[var(--border)] bg-white py-12 sm:py-16 lg:py-20">
+      <div className="mx-auto max-w-6xl px-3 sm:px-6">
+        <Reveal className="mb-6 max-w-3xl text-center sm:mb-8 sm:text-left">
+          <p className="mb-1.5 text-[10px] font-extrabold uppercase tracking-[2px] text-[var(--gold-text)] sm:mb-2 sm:text-[11px]">
             TRANSPARENT SESSION PLANS
           </p>
           <h2
-            className="font-display text-3xl font-semibold tracking-tight text-[var(--navy)] sm:text-4xl"
+            className="font-display text-2xl font-semibold tracking-tight text-[var(--navy)] sm:text-4xl"
             style={{ textWrap: 'balance' }}
           >
             Choose Your Career Guidance Plan
           </h2>
-          <p className="mt-3 text-sm leading-relaxed text-[var(--muted)] sm:text-base">
+          <p className="mt-2 hidden text-sm leading-relaxed text-[var(--muted)] sm:block sm:text-base">
             Pick between our two transparent mentorship packs — the ₹{std.priceInr} Standard Pack
             for focused direction and resume tips, or the ₹{prem.priceInr} Premium Pack for deep
             60-minute coaching, mock interview practice, and 15-day follow-up support.
           </p>
         </Reveal>
 
-        {/* Shared Candidate Q&A Callout */}
-        <Reveal delayMs={60}>
+        {/* MOBILE SIDE-BY-SIDE PRICING CARDS (below md) */}
+        <div className="grid grid-cols-2 items-stretch gap-2.5 pt-3 md:hidden">
+          {plans.map((plan) => {
+            const isPremium = Boolean(plan.recommended);
+            return (
+              <div
+                key={plan.id}
+                className={`relative flex flex-col justify-between rounded-2xl p-3.5 transition ${
+                  isPremium
+                    ? 'border-2 border-[var(--gold)] bg-gradient-to-b from-[#161233] to-[var(--navy)] text-white shadow-[0_14px_30px_-10px_rgba(16,28,58,0.45)]'
+                    : 'border border-[var(--border)] bg-[var(--ivory)] text-[var(--navy)] shadow-xs'
+                }`}
+              >
+                {isPremium && (
+                  <span className="absolute -top-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[var(--gold)] px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[var(--navy)] shadow-sm">
+                    Most Popular
+                  </span>
+                )}
+
+                <div>
+                  <div
+                    className={`mt-1 text-center text-xs font-extrabold uppercase tracking-wider ${
+                      isPremium ? 'text-[var(--gold)]' : 'text-[var(--navy)]'
+                    }`}
+                  >
+                    {plan.shortName}
+                  </div>
+
+                  <div className="mt-2 text-center">
+                    <span
+                      className={`font-mono-num text-3xl font-extrabold tracking-tight ${
+                        isPremium ? 'text-white' : 'text-[var(--navy)]'
+                      }`}
+                    >
+                      ₹{plan.priceInr}
+                    </span>
+                  </div>
+
+                  <div
+                    className={`mx-auto mt-1.5 inline-flex w-full items-center justify-center gap-1 rounded-full py-1 text-[10px] font-bold ${
+                      isPremium
+                        ? 'bg-white/10 text-[var(--gold)]'
+                        : 'bg-[var(--lavender)] text-[var(--navy)]'
+                    }`}
+                  >
+                    <Clock size={10} />
+                    {plan.durationMinutes} Minutes
+                  </div>
+
+                  <ul
+                    className={`mt-3.5 space-y-2 border-t pt-3 text-[11px] font-medium ${
+                      isPremium
+                        ? 'border-white/15 text-white/90'
+                        : 'border-[var(--border)] text-[var(--charcoal)]'
+                    }`}
+                  >
+                    {mobileBullets[plan.id].map((item) => (
+                      <li key={item} className="flex items-start gap-1.5 leading-tight">
+                        <Check
+                          size={12}
+                          className={`mt-0.5 shrink-0 ${
+                            isPremium ? 'text-[var(--gold)]' : 'text-emerald-600'
+                          }`}
+                        />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onSelectPlan(plan.id)}
+                  className={`mt-4 inline-flex w-full cursor-pointer items-center justify-center gap-1 rounded-xl py-2.5 text-xs font-extrabold transition active:scale-[0.98] ${
+                    isPremium
+                      ? 'bg-[var(--gold)] text-[var(--navy)] shadow-xs'
+                      : 'bg-[var(--navy)] text-white'
+                  }`}
+                >
+                  Book Now
+                  <ArrowRight size={13} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Shared Candidate Q&A Callout (tablet/desktop) */}
+        <Reveal delayMs={60} className="hidden md:block">
           <div className="mb-10 flex flex-col justify-between gap-4 rounded-2xl border border-[var(--lavender-mid)] bg-[var(--lavender)] p-5 sm:p-6 md:flex-row md:items-center">
             <div className="flex max-w-3xl items-start gap-3.5">
               <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--navy)] text-[var(--gold)]">
@@ -56,8 +148,8 @@ export function PlansSection({ settings, onSelectPlan }: PlansSectionProps) {
           </div>
         </Reveal>
 
-        {/* Dual Plan Cards */}
-        <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-2 lg:gap-8">
+        {/* Dual Plan Cards (tablet/desktop) */}
+        <div className="hidden grid-cols-1 items-stretch gap-6 md:grid lg:grid-cols-2 lg:gap-8">
           {plans.map((plan, idx) => {
             const isRecommended = Boolean(plan.recommended);
             return (
@@ -164,8 +256,8 @@ export function PlansSection({ settings, onSelectPlan }: PlansSectionProps) {
           })}
         </div>
 
-        {/* Plan Comparison Table */}
-        <Reveal delayMs={120}>
+        {/* Plan Comparison Table (tablet/desktop) */}
+        <Reveal delayMs={120} className="hidden md:block">
           <div className="editorial-shadow mt-10 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--ivory)]">
           <div className="flex flex-col justify-between gap-2 border-b border-[var(--border)] bg-white px-6 py-4 sm:flex-row sm:items-center">
             <h3 className="font-display text-lg font-semibold text-[var(--navy)]">

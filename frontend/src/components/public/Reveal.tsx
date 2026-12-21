@@ -19,6 +19,12 @@ export function Reveal({ children, delayMs = 0, className = '' }: RevealProps) {
       return;
     }
 
+    const rect = el.getBoundingClientRect();
+    if (rect.top < window.innerHeight * 0.95) {
+      setVisible(true);
+      return;
+    }
+
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) {
@@ -26,7 +32,7 @@ export function Reveal({ children, delayMs = 0, className = '' }: RevealProps) {
           observer.disconnect();
         }
       },
-      { threshold: 0.1 }
+      { threshold: 0.05, rootMargin: '0px 0px -24px 0px' }
     );
 
     observer.observe(el);

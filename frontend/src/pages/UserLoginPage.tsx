@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Lock, Mail, Phone, User } from 'lucide-react';
-import { apiRequest } from '../api/client';
+import { apiRequest, setUserToken } from '../api/client';
 import { BrandMark } from '../components/BrandMark';
 import { UserAccount } from '../types';
 
@@ -38,21 +38,23 @@ export function UserLoginPage() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      if (mode === 'login') {
-        await apiRequest('/api/user/auth/login', {
-          method: 'POST',
-          body: JSON.stringify({ email, password }),
-        });
-      } else {
-        await apiRequest('/api/user/auth/register', {
-          method: 'POST',
-          body: JSON.stringify({
-            full_name: fullName,
-            email,
-            phone,
-            password,
-          }),
-        });
+      const res =
+        mode === 'login'
+          ? await apiRequest<{ access_token?: string }>('/api/user/auth/login', {
+              method: 'POST',
+              body: JSON.stringify({ email, password }),
+            })
+          : await apiRequest<{ access_token?: string }>('/api/user/auth/register', {
+              method: 'POST',
+              body: JSON.stringify({
+                full_name: fullName,
+                email,
+                phone,
+                password,
+              }),
+            });
+      if (res.access_token) {
+        setUserToken(res.access_token);
       }
       navigate('/account');
     } catch (err) {
@@ -64,8 +66,9 @@ export function UserLoginPage() {
 
   if (checkingAuth) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--ivory)] text-sm font-medium text-[var(--muted)]">
-        Checking account session...
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[var(--ivory)] text-sm font-medium text-[var(--muted)]">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-[var(--border)] border-t-[var(--navy)]" />
+        <span>Checking account session...</span>
       </div>
     );
   }

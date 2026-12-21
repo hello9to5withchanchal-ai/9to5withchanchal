@@ -42,7 +42,7 @@ export function ServicesAndAudience({
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <Reveal className="mb-12 flex flex-col justify-between gap-4 md:flex-row md:items-end">
             <div className="max-w-2xl">
-              <p className="mb-2 text-[11px] font-extrabold uppercase tracking-[2px] text-[var(--gold)]">
+              <p className="mb-2 text-[11px] font-extrabold uppercase tracking-[2px] text-[var(--gold-text)]">
                 WHAT WE HELP WITH
               </p>
               <h2
@@ -135,7 +135,7 @@ export function ServicesAndAudience({
             {WHO_CAN_JOIN_ITEMS.map((item, idx) => (
               <Reveal key={item.title} delayMs={idx * 40}>
                 <div className="editorial-shadow h-full rounded-2xl border border-white/80 bg-white p-5 transition hover:-translate-y-0.5 hover:border-[var(--gold)]">
-                  <div className="font-mono-num mb-2 text-xs font-bold text-[var(--gold)]">
+                  <div className="font-mono-num mb-2 text-xs font-bold text-[var(--gold-text)]">
                     {String(idx + 1).padStart(2, '0')}
                   </div>
                   <h3 className="mb-1.5 text-base font-bold text-[var(--navy)]">{item.title}</h3>
@@ -150,16 +150,18 @@ export function ServicesAndAudience({
       {/* MOTIVATION SPLIT BANNER (Dark Navy + Mentorship Photo + Gold CTA) */}
       <section className="bg-[var(--navy)] py-16 text-white lg:py-20">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12 lg:gap-10">
-            <div className="min-h-[290px] overflow-hidden rounded-2xl border border-white/15 bg-[var(--navy-light)] lg:col-span-6">
+          <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-10">
+            <div className="mx-auto aspect-[3/4] w-full max-w-md overflow-hidden rounded-2xl border border-white/15 bg-[var(--navy-light)] lg:col-span-5 lg:max-w-none">
               <img
                 src={DEFAULT_MENTORSHIP_IMAGE}
                 alt="One-on-one career mentorship session"
-                className="h-full w-full object-cover"
+                loading="lazy"
+                decoding="async"
+                className="h-full w-full object-cover object-top"
               />
             </div>
 
-            <Reveal className="flex flex-col justify-center py-2 lg:col-span-6 lg:pl-6">
+            <Reveal className="flex flex-col justify-center py-2 lg:col-span-7 lg:pl-6">
               <p className="mb-3 text-[11px] font-extrabold uppercase tracking-[2.2px] text-[var(--gold)]">
                 {settings.motivation_label || 'YOUR NEXT CHAPTER STARTS HERE'}
               </p>

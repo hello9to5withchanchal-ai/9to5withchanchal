@@ -10,7 +10,7 @@ import {
   User,
   Video,
 } from 'lucide-react';
-import { apiRequest } from '../api/client';
+import { apiRequest, clearUserToken } from '../api/client';
 import { BrandMark } from '../components/BrandMark';
 import { formatDateDisplay, formatTime12h } from '../lib/formatters';
 import { UserDashboard } from '../types';
@@ -65,8 +65,14 @@ export function UserAccountPage() {
   }, [navigate]);
 
   const handleLogout = async () => {
-    await apiRequest('/api/user/auth/logout', { method: 'POST' }).catch(() => undefined);
-    navigate('/');
+    try {
+      await apiRequest('/api/user/auth/logout', { method: 'POST' });
+    } catch {
+      // clear local token and redirect even if logout request fails
+    } finally {
+      clearUserToken();
+      navigate('/');
+    }
   };
 
   const handleCopyMeetLink = (meetingId: number, roomCode: string) => {
@@ -78,8 +84,19 @@ export function UserAccountPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--ivory)] text-sm font-medium text-[var(--muted)]">
-        Loading your meetings &amp; payment history...
+      <div className="min-h-screen bg-[var(--ivory)]">
+        <div className="h-16 border-b border-[var(--border)] bg-white px-4">
+          <div className="mx-auto flex h-full max-w-5xl items-center justify-between">
+            <div className="h-8 w-36 animate-pulse rounded-xl bg-[var(--canvas-100)]" />
+            <div className="h-8 w-28 animate-pulse rounded-xl bg-[var(--gold-soft)]" />
+          </div>
+        </div>
+        <div className="mx-auto max-w-5xl space-y-4 px-4 py-8">
+          <div className="h-24 animate-pulse rounded-3xl border border-[var(--border)] bg-white" />
+          <div className="h-10 w-64 animate-pulse rounded-xl bg-[var(--canvas-100)]" />
+          <div className="h-28 animate-pulse rounded-2xl border border-[var(--border)] bg-white" />
+          <div className="h-28 animate-pulse rounded-2xl border border-[var(--border)] bg-white" />
+        </div>
       </div>
     );
   }
@@ -297,7 +314,7 @@ export function UserAccountPage() {
                 <CreditCard size={28} className="mx-auto text-[var(--muted)]" />
                 <h2 className="mt-3 text-sm font-bold text-[var(--navy)]">No payment records yet</h2>
                 <p className="mt-1 text-xs text-[var(--muted)]">
-                  Your Razorpay payment receipts and order IDs will appear here once you book a session.
+                  Your UPI payment receipts and reference IDs will appear here once you book a session.
                 </p>
               </div>
             ) : (

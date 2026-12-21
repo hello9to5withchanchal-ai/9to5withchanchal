@@ -189,3 +189,45 @@ async def get_current_user(
             detail="User account not found",
         )
     return user
+
+
+async def get_authenticated_actor(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    chanchal_admin_token: str | None = Cookie(default=None),
+    chanchal_user_token: str | None = Cookie(default=None),
+) -> tuple[str, AdminUser | UserAccount]:
+    auth_header = request.headers.get("Authorization", "")
+    bearer_token = auth_header.split(" ", 1)[1].strip() if auth_header.startswith("Bearer ") else None
+
+    for token in (chanchal_admin_token, chanchal_user_token, bearer_token):
+        if not token:
+            continue
+        try:
+            payload = jwt.decode(
+                token,
+                settings.JWT_SECRET_KEY,
+                algorithms=[settings.JWT_ALGORITHM],
+            )
+            actor_id = int(payload["sub"])
+            role = payload.get("role")
+        except (jwt.PyJWTError, KeyError, ValueError):
+            continue
+
+        if role == "user":
+            user = (
+                await db.execute(select(UserAccount).where(UserAccount.id == actor_id))
+            ).scalar_one_or_none()
+            if user:
+                return "user", user
+        else:
+            admin = (
+                await db.execute(select(AdminUser).where(AdminUser.id == actor_id))
+            ).scalar_one_or_none()
+            if admin:
+                return "admin", admin
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentication required",
+    )

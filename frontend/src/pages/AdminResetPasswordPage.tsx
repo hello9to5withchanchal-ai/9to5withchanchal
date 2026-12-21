@@ -30,9 +30,9 @@ export function AdminResetPasswordPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[var(--cream)] p-4">
-      <div className="w-full max-w-md rounded-[26px] border border-[var(--border)] bg-white p-8 shadow-xl">
-        <h1 className="font-display mb-2 text-2xl font-bold text-[var(--purple)]">
+    <div className="flex min-h-screen items-center justify-center bg-[var(--ivory)] p-4">
+      <div className="w-full max-w-md rounded-3xl border border-[var(--border)] bg-white p-8 shadow-[0_20px_50px_rgba(16,28,58,0.08)]">
+        <h1 className="font-display mb-2 text-2xl font-bold text-[var(--navy)]">
           Set New Admin Password
         </h1>
         <p className="mb-5 text-xs text-[var(--muted)]">
@@ -59,7 +59,7 @@ export function AdminResetPasswordPage() {
                 required
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
-                className="w-full rounded-xl border border-[#e8ddec] bg-[var(--cream)] px-3.5 py-2.5 text-sm outline-none"
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--ivory)] px-3.5 py-2.5 text-sm outline-none focus:border-[var(--navy)]"
               />
             </div>
             <div>
@@ -72,13 +72,13 @@ export function AdminResetPasswordPage() {
                 minLength={5}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full rounded-xl border border-[#e8ddec] bg-[var(--cream)] px-3.5 py-2.5 text-sm outline-none"
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--ivory)] px-3.5 py-2.5 text-sm outline-none focus:border-[var(--navy)]"
               />
             </div>
             <button
               type="submit"
               disabled={loading}
-              className="cursor-pointer rounded-full bg-[var(--purple)] px-6 py-3 text-sm font-bold text-white hover:bg-[var(--purple-light)]"
+              className="cursor-pointer rounded-xl bg-[var(--navy)] px-6 py-3 text-sm font-bold text-white hover:bg-[var(--navy-light)]"
             >
               {loading ? 'Updating...' : 'Update Password'}
             </button>

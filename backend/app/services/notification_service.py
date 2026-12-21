@@ -1,10 +1,13 @@
 import asyncio
 from email.message import EmailMessage
+import logging
 import smtplib
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models import NotificationLog
+
+logger = logging.getLogger(__name__)
 
 
 def _send_smtp_sync(to_email: str, subject: str, body: str) -> None:
@@ -24,6 +27,9 @@ def _send_smtp_sync(to_email: str, subject: str, body: str) -> None:
 async def send_email(to_email: str, subject: str, body: str) -> str:
     if not to_email:
         return "skipped_no_recipient"
+    if "@" not in to_email:
+        logger.warning("Skipping email notification: invalid recipient '%s'", to_email)
+        return "skipped_invalid_recipient"
 
     if settings.RESEND_API_KEY:
         try:
@@ -38,8 +44,17 @@ async def send_email(to_email: str, subject: str, body: str) -> str:
                         "text": body,
                     },
                 )
-            return "sent" if resp.status_code in (200, 201) else f"failed:{resp.status_code}"
+            if resp.status_code in (200, 201):
+                return "sent"
+            logger.error(
+                "Resend email failed (%s) for %s: %s",
+                resp.status_code,
+                to_email,
+                resp.text[:300],
+            )
+            return f"failed:{resp.status_code}"
         except Exception:
+            logger.exception("Resend email exception for %s", to_email)
             return "failed"
 
     if settings.SMTP_HOST:
@@ -47,6 +62,12 @@ async def send_email(to_email: str, subject: str, body: str) -> str:
             await asyncio.to_thread(_send_smtp_sync, to_email, subject, body)
             return "sent"
         except Exception:
+            logger.exception(
+                "SMTP email failed for %s via %s:%s",
+                to_email,
+                settings.SMTP_HOST,
+                settings.SMTP_PORT,
+            )
             return "failed"
 
     return "skipped_unconfigured"
@@ -76,8 +97,17 @@ async def send_whatsapp_message(to_phone: str, message_text: str) -> str:
                 headers={"Authorization": f"Bearer {settings.WHATSAPP_CLOUD_TOKEN}"},
                 json=payload,
             )
-        return "sent" if resp.status_code in (200, 201) else f"failed:{resp.status_code}"
+        if resp.status_code in (200, 201):
+            return "sent"
+        logger.error(
+            "WhatsApp message failed (%s) for %s: %s",
+            resp.status_code,
+            digits,
+            resp.text[:300],
+        )
+        return f"failed:{resp.status_code}"
     except Exception:
+        logger.exception("WhatsApp message exception for %s", digits)
         return "failed"
 
 

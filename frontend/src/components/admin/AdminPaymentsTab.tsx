@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
-import { API_BASE, apiRequest } from '../../api/client';
+import { apiDownload, apiRequest } from '../../api/client';
 import { Payment } from '../../types';
 
 interface PaymentsResponse {
@@ -21,6 +21,18 @@ export function AdminPaymentsTab() {
   const [statusFilter, setStatusFilter] = useState('');
 
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [exporting, setExporting] = useState(false);
+
+  const handleExportCsv = async () => {
+    setExporting(true);
+    try {
+      await apiDownload('/api/admin/payments/export', '9to5withchanchal-payments.csv');
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Unable to export payments CSV.');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const loadPayments = async () => {
     const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
@@ -142,12 +154,14 @@ export function AdminPaymentsTab() {
               <option value="Failed">Failed</option>
               <option value="Refunded">Refunded</option>
             </select>
-            <a
-              href={`${API_BASE}/api/admin/payments/export`}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--purple)] px-4 py-2 text-xs font-bold text-white"
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={exporting}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--purple)] px-4 py-2 text-xs font-bold text-white disabled:opacity-60"
             >
-              <Download size={13} /> Export CSV
-            </a>
+              <Download size={13} /> {exporting ? 'Exporting...' : 'Export CSV'}
+            </button>
           </div>
         </div>
 

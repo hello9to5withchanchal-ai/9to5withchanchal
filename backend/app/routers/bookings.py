@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from app.config import settings
 from app.database import get_db
-from app.models import Booking, Candidate, Enquiry, Payment, SiteSettings, TimeSlot
+from app.models import Booking, Candidate, Enquiry, Payment, SiteSettings, TimeSlot, UserAccount
 from app.schemas import (
     BookingCreate,
     BookingOut,
@@ -25,6 +25,7 @@ from app.schemas import (
     UpiSubmitOut,
     UpiSubmitRequest,
 )
+from app.security import get_authenticated_actor
 from app.services.notification_service import log_and_notify
 from app.services.razorpay_service import (
     create_razorpay_order,
@@ -35,6 +36,7 @@ from app.services.slot_buffer import (
     booking_duration_minutes,
     effective_end_time,
     slot_conflicts_with_bookings,
+    today_ist,
 )
 
 router = APIRouter(prefix="/api", tags=["bookings-payments"])
@@ -200,11 +202,16 @@ async def create_booking(payload: BookingCreate, db: AsyncSession = Depends(get_
             db.add(candidate)
             await db.flush()
         else:
-            candidate.full_name = payload.full_name.strip()
+            # Preserve existing candidate profile details to prevent unauthenticated overwrites;
+            # the newly created Enquiry row stores the latest submitted details.
+            if not candidate.full_name:
+                candidate.full_name = payload.full_name.strip()
             if clean_phone and not candidate.phone:
                 candidate.phone = clean_phone
-            candidate.education = payload.education.strip()
-            candidate.career_problem = payload.career_problem.strip()
+            if not candidate.education:
+                candidate.education = payload.education.strip()
+            if not candidate.career_problem:
+                candidate.career_problem = payload.career_problem.strip()
             if candidate.status == "New":
                 candidate.status = "Interested"
 
@@ -227,7 +234,7 @@ async def create_booking(payload: BookingCreate, db: AsyncSession = Depends(get_
 
     if not slot:
         raise HTTPException(status_code=404, detail="Selected time slot does not exist.")
-    if slot.slot_date < date.today():
+    if slot.slot_date < today_ist():
         raise HTTPException(status_code=400, detail="Cannot book a past time slot.")
     if not slot.is_available or slot.is_booked:
         raise HTTPException(status_code=409, detail="This slot is no longer available.")
@@ -474,7 +481,12 @@ async def razorpay_webhook(request: Request, db: AsyncSession = Depends(get_db))
 
 
 @router.get("/bookings/{booking_id}", response_model=BookingOut)
-async def get_booking_status(booking_id: int, db: AsyncSession = Depends(get_db)):
+async def get_booking_status(
+    booking_id: int,
+    actor_info: tuple[str, object] = Depends(get_authenticated_actor),
+    db: AsyncSession = Depends(get_db),
+):
+    actor_type, actor = actor_info
     booking = (
         await db.execute(
             select(Booking)
@@ -484,6 +496,19 @@ async def get_booking_status(booking_id: int, db: AsyncSession = Depends(get_db)
     ).scalar_one_or_none()
     if not booking:
         raise HTTPException(status_code=404, detail="Booking not found")
+
+    if actor_type == "user":
+        user = actor  # type: ignore[assignment]
+        assert isinstance(user, UserAccount)
+        is_owner = (user.candidate_id and user.candidate_id == booking.candidate_id) or (
+            booking.candidate
+            and booking.candidate.email.strip().lower() == user.email.strip().lower()
+        )
+        if not is_owner:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to view this booking.",
+            )
     return booking
 
 

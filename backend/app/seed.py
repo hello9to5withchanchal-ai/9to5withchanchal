@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models import AdminUser, FaqItem, ServiceItem, SiteSettings, TimeSlot
 from app.security import hash_password
+from app.services.slot_buffer import today_ist
 
 
 DEFAULT_SERVICES = [
@@ -148,7 +149,7 @@ async def seed_initial_data(db: AsyncSession) -> None:
     # 5. Seed initial upcoming booking slots for the next 7 days (12:00 PM – 9:30 PM, 30-min slots with 30-min gap)
     slot_res = await db.execute(select(TimeSlot).limit(1))
     if not slot_res.scalar_one_or_none():
-        today = date.today()
+        today = today_ist()
         default_times = [
             "12:00", "13:00", "14:00", "15:00", "16:00",
             "17:00", "18:00", "19:00", "20:00", "21:00",

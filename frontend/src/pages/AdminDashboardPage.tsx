@@ -16,8 +16,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { apiRequest } from '../api/client';
-import brandLogoImg from '../assets/images/brand_logo.png';
+import { apiRequest, clearAdminToken } from '../api/client';
+import brandLogoImg from '../assets/images/brand_logo.webp';
 import { AnalyticsData, NotificationItem } from '../types';
 import { AdminOverviewTab } from '../components/admin/AdminOverviewTab';
 import { AdminCandidatesTab } from '../components/admin/AdminCandidatesTab';
@@ -89,14 +89,21 @@ export function AdminDashboardPage() {
   }, [navigate, loadOverview, loadNotifications]);
 
   const handleLogout = async () => {
-    await apiRequest('/api/auth/logout', { method: 'POST' });
-    navigate('/admin/login');
+    try {
+      await apiRequest('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // clear local token and redirect even if logout request fails
+    } finally {
+      clearAdminToken();
+      navigate('/admin/login');
+    }
   };
 
   if (checkingAuth) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--cream)] text-sm text-[var(--purple)]">
-        Verifying admin session...
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[var(--ivory)] text-sm font-medium text-[var(--navy)]">
+        <div className="h-9 w-9 animate-spin rounded-full border-2 border-[var(--border)] border-t-[var(--navy)]" />
+        <span>Verifying admin session...</span>
       </div>
     );
   }

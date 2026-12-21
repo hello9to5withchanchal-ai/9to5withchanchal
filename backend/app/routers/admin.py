@@ -57,6 +57,7 @@ from app.services.slot_buffer import (
     slot_conflicts_with_bookings,
     slot_conflicts_with_existing_slots,
     time_to_minutes,
+    today_ist,
 )
 
 router = APIRouter(
@@ -69,7 +70,7 @@ router = APIRouter(
 # ---------- 1. Dashboard Overview Analytics ----------
 @router.get("/analytics")
 async def get_analytics(db: AsyncSession = Depends(get_db)):
-    today = date.today()
+    today = today_ist()
 
     total_enquiries = (await db.execute(select(func.count(Enquiry.id)))).scalar() or 0
     total_bookings = (

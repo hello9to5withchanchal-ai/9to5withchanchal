@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Briefcase, ExternalLink, Film, GraduationCap, MapPin, Play, Search, X } from 'lucide-react';
 import { JobVacancy, SiteSettings } from '../../types';
 import { DEFAULT_REEL_COVERS } from '../../data/plans';
@@ -12,18 +12,59 @@ interface JobsSectionProps {
 
 export function JobsSection({ jobs, settings }: JobsSectionProps) {
   const [search, setSearch] = useState('');
+  const [filterMode, setFilterMode] = useState<string>('all');
   const [activeReelJob, setActiveReelJob] = useState<JobVacancy | null>(null);
+
+  useEffect(() => {
+    if (!activeReelJob) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveReelJob(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [activeReelJob]);
+
+  const topLocations = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const job of jobs) {
+      const loc = (job.job_location || '').trim();
+      if (!loc) continue;
+      counts.set(loc, (counts.get(loc) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([loc]) => loc);
+  }, [jobs]);
+
+  const hasAnyReel = useMemo(
+    () => jobs.some((job) => isSafeHttpUrl(job.instagram_reel_link)),
+    [jobs]
+  );
 
   const filteredJobs = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return jobs;
-    return jobs.filter((job) =>
-      [job.job_title, job.company_name, job.job_location, job.eligibility, job.job_description]
+    return jobs.filter((job) => {
+      if (filterMode === 'reel' && !isSafeHttpUrl(job.instagram_reel_link)) return false;
+      if (
+        filterMode !== 'all' &&
+        filterMode !== 'reel' &&
+        job.job_location.trim().toLowerCase() !== filterMode.toLowerCase()
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return [job.job_title, job.company_name, job.job_location, job.eligibility, job.job_description]
         .join(' ')
         .toLowerCase()
-        .includes(q)
-    );
-  }, [jobs, search]);
+        .includes(q);
+    });
+  }, [jobs, search, filterMode]);
 
   const instagramHref = isSafeHttpUrl(settings.instagram_url)
     ? settings.instagram_url
@@ -43,9 +84,9 @@ export function JobsSection({ jobs, settings }: JobsSectionProps) {
   return (
     <section id="jobs" className="bg-[var(--ivory)] py-16 lg:py-20">
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
-        <Reveal className="mb-10 flex flex-col justify-between gap-4 md:flex-row md:items-end">
+        <Reveal className="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-end">
           <div>
-            <p className="mb-2 text-[11px] font-extrabold uppercase tracking-[2px] text-[var(--gold)]">
+            <p className="mb-2 text-[11px] font-extrabold uppercase tracking-[2px] text-[var(--gold-text)]">
               CAREER OPPORTUNITIES
             </p>
             <h2
@@ -63,18 +104,75 @@ export function JobsSection({ jobs, settings }: JobsSectionProps) {
             <div className="relative w-full md:w-72">
               <Search
                 size={15}
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
+                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
               />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search role, company, city..."
-                className="w-full rounded-xl border border-[var(--border)] bg-white py-2.5 pl-10 pr-4 text-sm text-[var(--navy)] outline-none transition focus:border-[var(--gold)]"
+                aria-label="Search job updates"
+                className="w-full rounded-xl border border-[var(--border)] bg-white py-2.5 pl-10 pr-9 text-sm text-[var(--navy)] outline-none transition focus:border-[var(--gold)]"
               />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded-full p-1 text-[var(--muted)] hover:bg-[var(--ivory)] hover:text-[var(--navy)]"
+                >
+                  <X size={14} />
+                </button>
+              )}
             </div>
           )}
         </Reveal>
+
+        {/* Quick Filter Chips */}
+        {jobs.length > 1 && (hasAnyReel || topLocations.length > 1) && (
+          <div className="no-scrollbar mb-7 flex items-center gap-2 overflow-x-auto pb-1">
+            <button
+              type="button"
+              onClick={() => setFilterMode('all')}
+              className={`shrink-0 cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-bold transition ${
+                filterMode === 'all'
+                  ? 'border-[var(--navy)] bg-[var(--navy)] text-white'
+                  : 'border-[var(--border)] bg-white text-[var(--charcoal)] hover:border-[var(--gold)]'
+              }`}
+            >
+              All ({jobs.length})
+            </button>
+            {hasAnyReel && (
+              <button
+                type="button"
+                onClick={() => setFilterMode('reel')}
+                className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold transition ${
+                  filterMode === 'reel'
+                    ? 'border-[var(--navy)] bg-[var(--navy)] text-white'
+                    : 'border-[var(--border)] bg-white text-[var(--charcoal)] hover:border-[var(--gold)]'
+                }`}
+              >
+                <Film size={12} />
+                With Reel
+              </button>
+            )}
+            {topLocations.map((loc) => (
+              <button
+                key={loc}
+                type="button"
+                onClick={() => setFilterMode(loc)}
+                className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                  filterMode === loc
+                    ? 'border-[var(--navy)] bg-[var(--navy)] text-white'
+                    : 'border-[var(--border)] bg-white text-[var(--charcoal)] hover:border-[var(--gold)]'
+                }`}
+              >
+                <MapPin size={11} />
+                {loc}
+              </button>
+            ))}
+          </div>
+        )}
 
         {jobs.length === 0 && (
           <div className="editorial-shadow rounded-2xl border border-[var(--border)] bg-white p-8 text-center text-sm text-[var(--muted)]">
@@ -86,7 +184,17 @@ export function JobsSection({ jobs, settings }: JobsSectionProps) {
 
         {jobs.length > 0 && filteredJobs.length === 0 && (
           <div className="editorial-shadow rounded-2xl border border-[var(--border)] bg-white p-10 text-center text-sm text-[var(--muted)]">
-            No published vacancies match &ldquo;{search}&rdquo;.
+            No published vacancies match your current search or filter.{' '}
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setFilterMode('all');
+              }}
+              className="ml-1 cursor-pointer font-bold text-[var(--navy)] underline decoration-[var(--gold)] underline-offset-2"
+            >
+              Reset filters
+            </button>
           </div>
         )}
 
@@ -103,12 +211,14 @@ export function JobsSection({ jobs, settings }: JobsSectionProps) {
                         <img
                           src={coverImg}
                           alt={`${job.job_title} at ${job.company_name}`}
+                          loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-[var(--navy)]/95 via-[var(--navy)]/45 to-transparent" />
                         <div className="absolute left-4 right-4 top-4 flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3 py-1 text-[11px] font-bold text-[var(--navy)] shadow-xs">
-                            <Briefcase size={12} className="text-[var(--gold)]" />
+                            <Briefcase size={12} className="text-[var(--gold-text)]" />
                             {job.company_name}
                           </span>
                           {hasReel && (
@@ -227,11 +337,14 @@ export function JobsSection({ jobs, settings }: JobsSectionProps) {
           role="dialog"
           aria-modal="true"
           aria-label={`${activeReelJob.job_title} Instagram Reel`}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setActiveReelJob(null);
+          }}
         >
           <div className="animate-modal-in relative flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--ivory)] px-5 py-3.5">
               <div className="min-w-0 pr-3">
-                <div className="truncate text-[11px] font-bold uppercase tracking-wider text-[var(--gold)]">
+                <div className="truncate text-[11px] font-bold uppercase tracking-wider text-[var(--gold-text)]">
                   {activeReelJob.company_name} · Job Reel
                 </div>
                 <h3 className="font-display truncate text-base font-semibold text-[var(--navy)]">

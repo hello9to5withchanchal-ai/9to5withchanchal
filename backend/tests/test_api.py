@@ -904,3 +904,9 @@ def test_upi_qr_order_submit_and_admin_approve_reject(client: TestClient):
 
     asyncio.run(_run_cleanup())
     assert client.get(f"/api/bookings/{b3['id']}").json()["status"] == "Cancelled"
+
+    # 4. Other signed-in user gets 403; unauthenticated access gets 401
+    client.post("/api/auth/logout")
+    assert client.get(f"/api/bookings/{b1['id']}").status_code == 403
+    client.post("/api/user/auth/logout")
+    assert client.get(f"/api/bookings/{b1['id']}").status_code == 401

@@ -1,7 +1,7 @@
-import chanchalPortraitImg from '../assets/images/chanchal_portrait_1796218337055.jpg';
-import mentorshipSessionImg from '../assets/images/mentorship_session_1796218337345.jpg';
-import reelCoverCorporateImg from '../assets/images/reel_cover_corporate_1796218337966.jpg';
-import reelCoverInterviewImg from '../assets/images/reel_cover_interview_1796218338240.jpg';
+import chanchalPortraitImg from '../assets/images/chanchal_portrait_1796218337055.webp';
+import mentorshipSessionImg from '../assets/images/mentorship_session_1796218337345.webp';
+import reelCoverCorporateImg from '../assets/images/reel_cover_corporate_1796218337966.webp';
+import reelCoverInterviewImg from '../assets/images/reel_cover_interview_1796218338240.webp';
 import type { CareerGuidancePlan, PlanId, SiteSettings } from '../types';
 
 export const DEFAULT_CHANCHAL_PORTRAIT = chanchalPortraitImg;

@@ -1,5 +1,5 @@
 import { resolveAssetUrl } from '../api/client';
-import brandLogoImg from '../assets/images/brand_logo.png';
+import brandLogoImg from '../assets/images/brand_logo.webp';
 
 interface BrandMarkProps {
   brandName?: string;
@@ -16,16 +16,16 @@ export function BrandMark({
 
   return (
     <span
-      className={`inline-flex items-center overflow-hidden rounded-xl border transition shrink-0 ${
+      className={`inline-flex shrink-0 items-center overflow-hidden rounded-xl border transition ${
         dark
-          ? 'border-white/15 bg-[#221638] px-2.5 py-1.5 shadow-sm'
-          : 'border-[#221638]/15 bg-[#221638] px-2 py-1 shadow-xs'
+          ? 'border-white/15 bg-[#1B1734] px-2.5 py-1.5 shadow-sm'
+          : 'border-[var(--navy)]/15 bg-[#1B1734] px-2 py-1 shadow-xs'
       }`}
     >
       <img
         src={src}
         alt={brandName}
-        className={`${dark ? 'h-12' : 'h-9 sm:h-10'} w-auto object-contain`}
+        className={`${dark ? 'h-10 sm:h-11' : 'h-8 sm:h-9'} w-auto object-contain`}
       />
     </span>
   );

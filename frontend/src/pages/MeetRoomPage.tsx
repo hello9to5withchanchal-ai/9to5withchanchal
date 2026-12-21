@@ -80,9 +80,33 @@ export function MeetRoomPage() {
   const [connectionState, setConnectionState] = useState<string>('waiting');
 
   const [chatOpen, setChatOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [callEnded, setCallEnded] = useState(false);
+  const chatOpenRef = useRef(false);
+
+  useEffect(() => {
+    chatOpenRef.current = chatOpen;
+    if (chatOpen) setUnreadCount(0);
+  }, [chatOpen]);
+
+  useEffect(() => {
+    if (!joined) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => setElapsedSeconds((s) => s + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [joined]);
+
+  const formatTimer = (secs: number) => {
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
 
   const clientIdRef = useRef<string>(`u_${Math.random().toString(36).slice(2, 10)}`);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -303,6 +327,9 @@ export function MeetRoomPage() {
             time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
           },
         ]);
+        if (!chatOpenRef.current) {
+          setUnreadCount((c) => c + 1);
+        }
       } else if (msg.type === 'peer-left') {
         setPeerConnected(false);
         setConnectionState('waiting');
@@ -401,6 +428,7 @@ export function MeetRoomPage() {
     setJoined(false);
     setPeerConnected(false);
     setConnectionState('waiting');
+    setCallEnded(true);
   };
 
   const sendChat = (e: FormEvent) => {
@@ -418,8 +446,9 @@ export function MeetRoomPage() {
 
   if (loadingRoom) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#1e102c] text-white">
-        Loading 9to5withChanchal Live Meet Room...
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#0B142A] text-sm font-medium text-white/85">
+        <div className="h-9 w-9 animate-spin rounded-full border-2 border-white/20 border-t-[var(--gold)]" />
+        <span>Preparing 9to5withChanchal Live Meet Room...</span>
       </div>
     );
   }
@@ -427,9 +456,9 @@ export function MeetRoomPage() {
   if (roomError || !roomInfo) {
     const needsSignIn = (roomError || '').toLowerCase().includes('sign in');
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--cream)] p-4">
-        <div className="max-w-md rounded-3xl border border-[var(--border)] bg-white p-8 text-center shadow-xl">
-          <h1 className="font-display text-2xl font-bold text-[var(--purple)]">
+      <div className="flex min-h-screen items-center justify-center bg-[var(--ivory)] p-4">
+        <div className="max-w-md rounded-2xl border border-[var(--border)] bg-white p-8 text-center shadow-xl">
+          <h1 className="font-display text-2xl font-bold text-[var(--navy)]">
             {needsSignIn ? 'Sign In Required' : 'Meeting Room Unavailable'}
           </h1>
           <p className="mt-2 text-sm text-[var(--muted)]">
@@ -439,17 +468,17 @@ export function MeetRoomPage() {
             {needsSignIn && (
               <Link
                 to="/login"
-                className="inline-flex rounded-full bg-[var(--purple)] px-6 py-3 text-xs font-bold text-white"
+                className="inline-flex rounded-xl bg-[var(--navy)] px-6 py-3 text-xs font-bold text-white hover:bg-[var(--navy-light)]"
               >
                 Sign In to Account
               </Link>
             )}
             <Link
               to="/"
-              className={`inline-flex rounded-full px-6 py-3 text-xs font-bold ${
+              className={`inline-flex rounded-xl px-6 py-3 text-xs font-bold ${
                 needsSignIn
-                  ? 'border border-[var(--border)] bg-white text-[var(--purple)]'
-                  : 'bg-[var(--purple)] text-white'
+                  ? 'border border-[var(--border)] bg-white text-[var(--navy)]'
+                  : 'bg-[var(--navy)] text-white hover:bg-[var(--navy-light)]'
               }`}
             >
               Back to Website
@@ -460,33 +489,73 @@ export function MeetRoomPage() {
     );
   }
 
+  // POST-CALL SUMMARY / FEEDBACK SCREEN
+  if (callEnded && !joined) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0B142A] px-4 py-10 text-white">
+        <div className="w-full max-w-md rounded-3xl border border-white/10 bg-[#101C3A] p-8 text-center shadow-2xl">
+          <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-[var(--gold)]/15 text-[var(--gold)]">
+            <Check size={28} />
+          </div>
+          <h1 className="font-display text-2xl font-semibold">You left the session</h1>
+          <p className="mt-2 text-xs leading-relaxed text-white/75">
+            {roomInfo.service_name} with {roomInfo.is_admin ? roomInfo.candidate_name : roomInfo.host_name}. Hope your session was valuable!
+          </p>
+          <div className="mt-6 flex flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={() => setCallEnded(false)}
+              className="w-full cursor-pointer rounded-xl bg-[var(--gold)] px-5 py-3 text-xs font-extrabold text-[var(--navy)] transition hover:brightness-105"
+            >
+              Rejoin Meeting Room
+            </button>
+            {!roomInfo.is_admin && (
+              <Link
+                to="/#reviews"
+                className="inline-flex w-full items-center justify-center rounded-xl border border-white/20 bg-white/10 px-5 py-3 text-xs font-bold text-white transition hover:bg-white/15"
+              >
+                Share Your Feedback →
+              </Link>
+            )}
+            <Link
+              to={roomInfo.is_admin ? '/admin' : '/account'}
+              className="inline-flex w-full items-center justify-center rounded-xl border border-white/10 px-5 py-2.5 text-xs font-semibold text-white/75 hover:bg-white/5 hover:text-white"
+            >
+              ← Back to {roomInfo.is_admin ? 'Admin Dashboard' : 'My Account'}
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // PRE-JOIN LOBBY
   if (!joined) {
     return (
-      <div className="min-h-screen bg-[#1e102c] px-4 py-8 text-white">
+      <div className="min-h-screen bg-[#0B142A] px-4 py-8 text-white">
         <div className="mx-auto max-w-4xl">
           <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
             <div>
-              <div className="text-xs font-extrabold uppercase tracking-[2px] text-[#d8b9ee]">
+              <div className="text-xs font-extrabold uppercase tracking-[2px] text-[var(--gold)]">
                 {roomInfo.brand_name} · LIVE VIDEO SESSION
               </div>
               <h1 className="font-display mt-1 text-3xl font-bold">{roomInfo.service_name}</h1>
-              <p className="mt-1 text-xs text-[#d8b9ee]">
+              <p className="mt-1 text-xs text-white/70">
                 {roomInfo.slot_date} · {roomInfo.start_time} – {roomInfo.end_time} (
                 {roomInfo.duration_minutes} mins)
               </p>
             </div>
             <Link
-              to={roomInfo.is_admin ? '/admin' : '/'}
-              className="rounded-full border border-white/20 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10"
+              to={roomInfo.is_admin ? '/admin' : '/account'}
+              className="rounded-xl border border-white/20 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10"
             >
-              ← {roomInfo.is_admin ? 'Back to Admin' : 'Back to Site'}
+              ← {roomInfo.is_admin ? 'Back to Admin' : 'Back to Account'}
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 items-center gap-8 rounded-3xl bg-[#29173d] p-6 shadow-2xl md:grid-cols-[1.2fr_0.8fr] md:p-8">
+          <div className="grid grid-cols-1 items-center gap-8 rounded-3xl border border-white/10 bg-[#101C3A] p-6 shadow-2xl md:grid-cols-[1.2fr_0.8fr] md:p-8">
             <div>
-              <div className="relative aspect-video overflow-hidden rounded-2xl bg-[#140a20]">
+              <div className="relative aspect-video overflow-hidden rounded-2xl bg-[#070E1E]">
                 <video
                   ref={localVideoRef}
                   autoPlay
@@ -495,7 +564,7 @@ export function MeetRoomPage() {
                   className={`h-full w-full object-cover ${camOn ? 'block' : 'hidden'}`}
                 />
                 {!camOn && (
-                  <div className="flex h-full w-full flex-col items-center justify-center text-[#d8b9ee]">
+                  <div className="flex h-full w-full flex-col items-center justify-center text-white/65">
                     <User size={44} />
                     <span className="mt-2 text-xs">Camera is off</span>
                   </div>
@@ -505,8 +574,9 @@ export function MeetRoomPage() {
                   <button
                     type="button"
                     onClick={toggleMic}
+                    aria-label={micOn ? 'Mute microphone' : 'Unmute microphone'}
                     className={`cursor-pointer rounded-full p-3 transition ${
-                      micOn ? 'bg-white/20 text-white' : 'bg-red-600 text-white'
+                      micOn ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-red-600 text-white'
                     }`}
                     title={micOn ? 'Mute mic' : 'Unmute mic'}
                   >
@@ -515,8 +585,9 @@ export function MeetRoomPage() {
                   <button
                     type="button"
                     onClick={toggleCam}
+                    aria-label={camOn ? 'Turn camera off' : 'Turn camera on'}
                     className={`cursor-pointer rounded-full p-3 transition ${
-                      camOn ? 'bg-white/20 text-white' : 'bg-red-600 text-white'
+                      camOn ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-red-600 text-white'
                     }`}
                     title={camOn ? 'Turn camera off' : 'Turn camera on'}
                   >
@@ -530,22 +601,22 @@ export function MeetRoomPage() {
             </div>
 
             <div className="space-y-4">
-              <div className="rounded-2xl bg-white/10 p-4 text-xs">
-                <div className="text-[#d8b9ee]">Session Details</div>
+              <div className="rounded-2xl border border-white/10 bg-white/5 p-4 text-xs">
+                <div className="text-[var(--gold)]">Session Details</div>
                 <div className="mt-1 font-bold">
                   Host: {roomInfo.host_name} · Candidate: {roomInfo.candidate_name}
                 </div>
-                <div className="mt-1 text-[#d8b9ee]">Booking Status: {roomInfo.status}</div>
+                <div className="mt-1 text-white/70">Booking Status: {roomInfo.status}</div>
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-bold text-[#d8b9ee]">
+                <label className="mb-1.5 block text-xs font-bold text-white/85">
                   Your Display Name
                 </label>
                 <input
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  className="w-full rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm text-white outline-none focus:border-[#d8b9ee]"
+                  className="w-full rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm text-white outline-none focus:border-[var(--gold)]"
                 />
               </div>
 
@@ -559,7 +630,7 @@ export function MeetRoomPage() {
                 type="button"
                 disabled={roomInfo.within_window === false}
                 onClick={joinCall}
-                className="w-full cursor-pointer rounded-full bg-white px-6 py-3.5 text-sm font-extrabold text-[var(--purple)] shadow-lg transition hover:bg-[var(--lavender)] disabled:cursor-not-allowed disabled:opacity-50"
+                className="w-full cursor-pointer rounded-xl bg-[var(--gold)] px-6 py-3.5 text-sm font-extrabold text-[var(--navy)] shadow-lg transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {roomInfo.within_window === false
                   ? 'Room Opens 15 Mins Before Session'
@@ -569,7 +640,7 @@ export function MeetRoomPage() {
               <button
                 type="button"
                 onClick={copyRoomLink}
-                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-full border border-white/20 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/10"
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/20 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/10"
               >
                 {copiedLink ? <Check size={14} /> : <Copy size={14} />}
                 {copiedLink ? 'Meet Link Copied!' : 'Copy Meet Room Link'}
@@ -583,30 +654,33 @@ export function MeetRoomPage() {
 
   // LIVE IN-CALL ROOM
   return (
-    <div className="flex h-screen flex-col bg-[#160c22] text-white">
+    <div className="flex h-screen flex-col bg-[#070E1E] text-white">
       {/* Top Bar */}
-      <header className="flex items-center justify-between border-b border-white/10 px-4 py-3 md:px-6">
-        <div>
-          <div className="text-xs font-bold text-[#d8b9ee]">{roomInfo.brand_name} Live Meet</div>
-          <div className="text-sm font-bold">
+      <header className="flex items-center justify-between gap-3 border-b border-white/10 bg-[#0B142A] px-4 py-3 md:px-6">
+        <div className="min-w-0">
+          <div className="text-xs font-bold text-[var(--gold)]">{roomInfo.brand_name} Live Meet</div>
+          <div className="truncate text-sm font-bold">
             {roomInfo.service_name} · {roomInfo.slot_date} {roomInfo.start_time}
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="font-mono-num rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[11px] font-bold text-white">
+            {formatTimer(elapsedSeconds)}
+          </span>
           <span
-            className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+            className={`hidden rounded-full px-3 py-1 text-[11px] font-bold sm:inline-flex ${
               peerConnected ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-200'
             }`}
           >
             {peerConnected
-              ? `Connected with ${peerName} (${connectionState})`
-              : 'Waiting for other participant...'}
+              ? `Connected · ${peerName}`
+              : 'Waiting for participant...'}
           </span>
           <button
             type="button"
             onClick={copyRoomLink}
-            className="hidden cursor-pointer items-center gap-1.5 rounded-full border border-white/20 px-3 py-1.5 text-xs font-semibold hover:bg-white/10 sm:inline-flex"
+            className="hidden cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 px-3 py-1.5 text-xs font-semibold hover:bg-white/10 md:inline-flex"
           >
             {copiedLink ? <Check size={13} /> : <Copy size={13} />}
             {copiedLink ? 'Copied' : 'Invite Link'}
@@ -616,9 +690,9 @@ export function MeetRoomPage() {
 
       {/* Main Stage + Optional Chat */}
       <div className="flex flex-1 overflow-hidden">
-        <div className="relative flex flex-1 items-center justify-center p-4">
+        <div className="relative flex flex-1 items-center justify-center p-3 sm:p-4">
           {/* Remote Video */}
-          <div className="relative h-full w-full max-w-5xl overflow-hidden rounded-3xl bg-[#251537]">
+          <div className="relative h-full w-full max-w-5xl overflow-hidden rounded-3xl border border-white/10 bg-[#101C3A]">
             <video
               ref={remoteVideoRef}
               autoPlay
@@ -627,16 +701,19 @@ export function MeetRoomPage() {
             />
             {!peerConnected && (
               <div className="flex h-full w-full flex-col items-center justify-center p-6 text-center">
-                <div className="mb-4 grid h-20 w-20 place-items-center rounded-full bg-white/10 text-3xl">
-                  💜
+                <div className="mb-4 grid h-20 w-20 place-items-center rounded-2xl border border-[var(--gold)]/30 bg-[var(--gold)]/10 text-[var(--gold)]">
+                  <Video size={32} />
                 </div>
                 <h2 className="font-display text-2xl font-bold">
                   Waiting for {roomInfo.is_admin ? roomInfo.candidate_name : roomInfo.host_name} to join
                 </h2>
-                <p className="mt-2 max-w-md text-xs text-[#d8b9ee]">
+                <p className="mt-2 max-w-md text-xs text-white/70">
                   Share the Meet room link if needed. Video and audio will connect automatically as
                   soon as both participants are inside.
                 </p>
+                <span className="mt-3 rounded-full bg-white/10 px-3 py-1 text-[11px] font-medium text-white/80">
+                  Status: {connectionState}
+                </span>
               </div>
             )}
 
@@ -650,7 +727,7 @@ export function MeetRoomPage() {
           </div>
 
           {/* Local PiP Video */}
-          <div className="absolute bottom-7 right-7 h-32 w-44 overflow-hidden rounded-2xl border-2 border-white/30 bg-[#140a20] shadow-2xl md:h-40 md:w-56">
+          <div className="absolute bottom-6 right-6 h-28 w-40 overflow-hidden rounded-2xl border-2 border-[var(--gold)]/55 bg-[#070E1E] shadow-2xl md:h-40 md:w-56">
             <video
               ref={localVideoRef}
               autoPlay
@@ -659,12 +736,12 @@ export function MeetRoomPage() {
               className={`h-full w-full object-cover ${camOn || screenSharing ? 'block' : 'hidden'}`}
             />
             {!camOn && !screenSharing && (
-              <div className="flex h-full w-full flex-col items-center justify-center text-xs text-[#d8b9ee]">
+              <div className="flex h-full w-full flex-col items-center justify-center text-xs text-white/65">
                 <User size={24} />
                 <span className="mt-1">You (Cam Off)</span>
               </div>
             )}
-            <div className="absolute bottom-1.5 left-2 rounded bg-black/55 px-2 py-0.5 text-[10px] font-semibold">
+            <div className="absolute bottom-1.5 left-2 rounded bg-black/60 px-2 py-0.5 text-[10px] font-semibold">
               {displayName} {screenSharing ? '(Screen)' : '(You)'}
             </div>
           </div>
@@ -672,21 +749,21 @@ export function MeetRoomPage() {
 
         {/* Live Chat Drawer */}
         {chatOpen && (
-          <aside className="flex w-80 flex-col border-l border-white/10 bg-[#221233]">
-            <div className="border-b border-white/10 px-4 py-3 text-xs font-bold uppercase tracking-wider text-[#d8b9ee]">
+          <aside className="flex w-80 flex-col border-l border-white/10 bg-[#0E1833]">
+            <div className="border-b border-white/10 px-4 py-3 text-xs font-bold uppercase tracking-wider text-[var(--gold)]">
               Session Chat
             </div>
             <div className="flex-1 space-y-3 overflow-y-auto p-4 text-xs">
               {chatMessages.length === 0 ? (
-                <p className="text-center text-[#b79fcd]">
+                <p className="text-center text-white/55">
                   Share links, resume feedback notes, or messages here.
                 </p>
               ) : (
                 chatMessages.map((m) => (
                   <div key={m.id} className="rounded-xl bg-white/10 p-3">
-                    <div className="mb-1 flex justify-between text-[10px] text-[#d8b9ee]">
+                    <div className="mb-1 flex justify-between text-[10px] text-[var(--gold)]">
                       <span className="font-bold">{m.name}</span>
-                      <span>{m.time}</span>
+                      <span className="text-white/55">{m.time}</span>
                     </div>
                     <div className="break-words text-white">{m.text}</div>
                   </div>
@@ -698,12 +775,12 @@ export function MeetRoomPage() {
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
                 placeholder="Type a message..."
-                className="flex-1 rounded-full bg-white/10 px-3.5 py-2 text-xs text-white outline-none"
+                className="flex-1 rounded-xl bg-white/10 px-3.5 py-2 text-xs text-white outline-none focus:ring-1 focus:ring-[var(--gold)]"
               />
               <button
                 type="submit"
-                className="cursor-pointer rounded-full bg-white p-2 text-[var(--purple)]"
-                aria-label="Send"
+                className="cursor-pointer rounded-xl bg-[var(--gold)] p-2 text-[var(--navy)]"
+                aria-label="Send message"
               >
                 <Send size={14} />
               </button>
@@ -713,10 +790,11 @@ export function MeetRoomPage() {
       </div>
 
       {/* Bottom Controls */}
-      <footer className="flex items-center justify-center gap-3 border-t border-white/10 bg-[#1e102c] px-4 py-3.5">
+      <footer className="flex items-center justify-center gap-3 border-t border-white/10 bg-[#0B142A] px-4 py-3.5">
         <button
           type="button"
           onClick={toggleMic}
+          aria-label={micOn ? 'Mute microphone' : 'Unmute microphone'}
           className={`cursor-pointer rounded-full p-3.5 transition ${
             micOn ? 'bg-white/15 text-white hover:bg-white/25' : 'bg-red-600 text-white'
           }`}
@@ -728,6 +806,7 @@ export function MeetRoomPage() {
         <button
           type="button"
           onClick={toggleCam}
+          aria-label={camOn ? 'Turn camera off' : 'Turn camera on'}
           className={`cursor-pointer rounded-full p-3.5 transition ${
             camOn ? 'bg-white/15 text-white hover:bg-white/25' : 'bg-red-600 text-white'
           }`}
@@ -739,6 +818,7 @@ export function MeetRoomPage() {
         <button
           type="button"
           onClick={toggleScreenShare}
+          aria-label={screenSharing ? 'Stop screen share' : 'Share screen'}
           className={`cursor-pointer rounded-full p-3.5 transition ${
             screenSharing ? 'bg-emerald-600 text-white' : 'bg-white/15 text-white hover:bg-white/25'
           }`}
@@ -750,18 +830,24 @@ export function MeetRoomPage() {
         <button
           type="button"
           onClick={() => setChatOpen((p) => !p)}
-          className={`cursor-pointer rounded-full p-3.5 transition ${
-            chatOpen ? 'bg-white text-[var(--purple)]' : 'bg-white/15 text-white hover:bg-white/25'
+          aria-label="Toggle session chat"
+          className={`relative cursor-pointer rounded-full p-3.5 transition ${
+            chatOpen ? 'bg-[var(--gold)] text-[var(--navy)]' : 'bg-white/15 text-white hover:bg-white/25'
           }`}
           title="Toggle Session Chat"
         >
           <MessageSquare size={19} />
+          {!chatOpen && unreadCount > 0 && (
+            <span className="absolute -right-0.5 -top-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-[var(--gold)] px-1 text-[10px] font-extrabold text-[var(--navy)]">
+              {unreadCount > 9 ? '9+' : unreadCount}
+            </span>
+          )}
         </button>
 
         <button
           type="button"
           onClick={leaveCall}
-          className="ml-2 inline-flex cursor-pointer items-center gap-2 rounded-full bg-red-600 px-5 py-3 text-xs font-bold text-white hover:bg-red-700"
+          className="ml-2 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-red-600 px-5 py-3 text-xs font-bold text-white hover:bg-red-700"
         >
           <PhoneOff size={17} /> Leave
         </button>

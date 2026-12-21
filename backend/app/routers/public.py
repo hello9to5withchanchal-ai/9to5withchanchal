@@ -33,6 +33,7 @@ from app.services.slot_buffer import (
     MIN_SESSION_GAP_MINUTES,
     effective_end_time,
     slot_conflicts_with_bookings,
+    today_ist,
 )
 
 router = APIRouter(prefix="/api/public", tags=["public"])
@@ -66,7 +67,7 @@ async def get_available_slots(
     plan_id: Literal["standard", "premium"] | None = None,
     db: AsyncSession = Depends(get_db),
 ):
-    today = date.today()
+    today = today_ist()
     now = datetime.now(timezone.utc)
 
     # Active bookings (Confirmed or non-expired Pending holds) on upcoming dates
@@ -133,7 +134,7 @@ async def get_available_slots(
 
 @router.get("/jobs", response_model=list[JobVacancyOut])
 async def get_published_jobs(db: AsyncSession = Depends(get_db)):
-    today = date.today()
+    today = today_ist()
     jobs = (
         await db.execute(
             select(JobVacancy)

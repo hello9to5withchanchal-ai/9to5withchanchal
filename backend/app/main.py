@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
 import secrets
 from fastapi import FastAPI
@@ -12,6 +13,38 @@ from app.models import Booking
 from app.routers import admin, auth, bookings, meet, public, user_portal
 from app.seed import seed_initial_data
 from app.services.reminder_service import run_unpaid_reminder_loop
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+_DEFAULT_JWT_SECRET = "change-this-in-production-use-a-long-random-secret"
+
+
+def _validate_production_config() -> None:
+    if settings.ENVIRONMENT.strip().lower() != "production":
+        return
+    if not settings.JWT_SECRET_KEY or settings.JWT_SECRET_KEY == _DEFAULT_JWT_SECRET:
+        raise RuntimeError(
+            "JWT_SECRET_KEY must be set to a strong random value when ENVIRONMENT=production."
+        )
+    if len(settings.DEFAULT_ADMIN_PASSWORD) < 10 or settings.DEFAULT_ADMIN_PASSWORD in ("admin", "adminadmin"):
+        logger.warning(
+            "DEFAULT_ADMIN_PASSWORD is weak; rotate the admin password in production."
+        )
+    if "@" not in settings.DEFAULT_ADMIN_EMAIL:
+        logger.warning(
+            "DEFAULT_ADMIN_EMAIL ('%s') is not an email address; admin password reset emails will not deliver.",
+            settings.DEFAULT_ADMIN_EMAIL,
+        )
+    if not settings.RESEND_API_KEY and settings.SMTP_HOST:
+        logger.warning(
+            "RESEND_API_KEY is empty; falling back to SMTP (%s:%s), which may be blocked on some cloud hosts.",
+            settings.SMTP_HOST,
+            settings.SMTP_PORT,
+        )
 
 
 async def _ensure_meet_columns_and_codes() -> None:
@@ -66,6 +99,7 @@ async def _ensure_meet_columns_and_codes() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    _validate_production_config()
     Path(settings.UPLOAD_DIR).mkdir(parents=True, exist_ok=True)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

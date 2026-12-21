@@ -1,7 +1,14 @@
 from collections.abc import Sequence
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from app.models import Booking, TimeSlot
 
+IST_TZ = ZoneInfo("Asia/Kolkata")
 MIN_SESSION_GAP_MINUTES = 30
+
+
+def today_ist() -> date:
+    return datetime.now(IST_TZ).date()
 
 
 def time_to_minutes(hhmm: str) -> int:

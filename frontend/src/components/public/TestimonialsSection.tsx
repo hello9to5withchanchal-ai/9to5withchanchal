@@ -1,5 +1,5 @@
-import { FormEvent, useState } from 'react';
-import { Star, X } from 'lucide-react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Star, X } from 'lucide-react';
 import { apiRequest } from '../../api/client';
 import { Testimonial } from '../../types';
 import { Reveal } from './Reveal';
@@ -10,6 +10,8 @@ interface TestimonialsSectionProps {
 
 export function TestimonialsSection({ reviews }: TestimonialsSectionProps) {
   const [modalOpen, setModalOpen] = useState(false);
+  const [activeSlide, setActiveSlide] = useState(0);
+  const carouselRef = useRef<HTMLDivElement | null>(null);
   const [name, setName] = useState('');
   const [role, setRole] = useState('');
   const [rating, setRating] = useState(5);
@@ -18,6 +20,40 @@ export function TestimonialsSection({ reviews }: TestimonialsSectionProps) {
   const [submitting, setSubmitting] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!modalOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModalOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [modalOpen]);
+
+  const scrollToSlide = (idx: number) => {
+    const el = carouselRef.current;
+    if (!el) return;
+    const clamped = Math.max(0, Math.min(reviews.length - 1, idx));
+    setActiveSlide(clamped);
+    const child = el.children[clamped] as HTMLElement | undefined;
+    if (child) {
+      el.scrollTo({ left: child.offsetLeft - el.offsetLeft, behavior: 'smooth' });
+    }
+  };
+
+  const handleCarouselScroll = () => {
+    const el = carouselRef.current;
+    if (!el || reviews.length === 0) return;
+    const width = el.clientWidth;
+    if (width <= 0) return;
+    const idx = Math.round(el.scrollLeft / width);
+    setActiveSlide(Math.max(0, Math.min(reviews.length - 1, idx)));
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -53,7 +89,7 @@ export function TestimonialsSection({ reviews }: TestimonialsSectionProps) {
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <Reveal className="mb-10 flex flex-col justify-between gap-4 md:flex-row md:items-end">
           <div>
-            <p className="mb-2 text-[11px] font-extrabold uppercase tracking-[2px] text-[var(--gold)]">
+            <p className="mb-2 text-[11px] font-extrabold uppercase tracking-[2px] text-[var(--gold-text)]">
               VERIFIED CANDIDATE REVIEWS
             </p>
             <h2
@@ -99,50 +135,148 @@ export function TestimonialsSection({ reviews }: TestimonialsSectionProps) {
             </button>
           </Reveal>
         ) : (
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {reviews.map((review, idx) => (
-              <Reveal key={review.id} delayMs={idx * 50}>
-                <article className="flex h-full flex-col justify-between rounded-2xl border border-[var(--border)] bg-[var(--ivory)] p-6 transition hover:-translate-y-0.5 hover:border-[var(--gold)]">
-                  <div>
-                    <div className="mb-3 flex items-center gap-1 text-[var(--gold)]">
-                      {Array.from({ length: 5 }).map((_, i) => (
-                        <Star
-                          key={i}
-                          size={15}
-                          fill={i < review.rating ? 'currentColor' : 'none'}
-                          className={i < review.rating ? 'text-[var(--gold)]' : 'text-gray-300'}
-                        />
-                      ))}
-                    </div>
-                    <p className="mb-5 text-sm leading-relaxed text-[var(--charcoal)]">
-                      &ldquo;{review.review_text}&rdquo;
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-3 border-t border-[var(--border)] pt-4">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--lavender)] text-xs font-bold text-[var(--navy)]">
-                      {review.candidate_name.slice(0, 2).toUpperCase()}
-                    </div>
+          <>
+            {/* Mobile Swipe Carousel with Dots */}
+            <div className="md:hidden">
+              <div
+                ref={carouselRef}
+                onScroll={handleCarouselScroll}
+                className="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 scroll-smooth"
+              >
+                {reviews.map((review) => (
+                  <article
+                    key={review.id}
+                    className="flex w-full shrink-0 snap-center flex-col justify-between rounded-2xl border border-[var(--border)] bg-[var(--ivory)] p-5 shadow-xs"
+                  >
                     <div>
-                      <div className="text-sm font-bold text-[var(--navy)]">
-                        {review.candidate_name}
-                      </div>
-                      {review.role_or_education && (
-                        <div className="text-xs text-[var(--muted)]">
-                          {review.role_or_education}
+                      <div className="mb-3 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--navy)] text-xs font-bold text-[var(--gold)]">
+                            {review.candidate_name.slice(0, 2).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-bold text-[var(--navy)]">
+                              {review.candidate_name}
+                            </div>
+                            {review.role_or_education && (
+                              <div className="truncate text-[11px] text-[var(--muted)]">
+                                {review.role_or_education}
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      )}
+                        <div className="flex shrink-0 items-center gap-0.5 text-[var(--gold)]">
+                          {Array.from({ length: 5 }).map((_, i) => (
+                            <Star
+                              key={i}
+                              size={13}
+                              fill={i < review.rating ? 'currentColor' : 'none'}
+                              className={i < review.rating ? 'text-[var(--gold)]' : 'text-gray-300'}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                      <p className="text-[13.5px] leading-relaxed text-[var(--charcoal)]">
+                        &ldquo;{review.review_text}&rdquo;
+                      </p>
                     </div>
+                  </article>
+                ))}
+              </div>
+
+              {reviews.length > 1 && (
+                <div className="mt-3 flex items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => scrollToSlide(activeSlide - 1)}
+                    disabled={activeSlide === 0}
+                    aria-label="Previous review"
+                    className="grid h-7 w-7 cursor-pointer place-items-center rounded-full border border-[var(--border)] bg-white text-[var(--navy)] disabled:opacity-35"
+                  >
+                    <ChevronLeft size={14} />
+                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {reviews.map((r, i) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => scrollToSlide(i)}
+                        aria-label={`Show review ${i + 1}`}
+                        className={`h-2 cursor-pointer rounded-full transition-all ${
+                          i === activeSlide
+                            ? 'w-5 bg-[var(--navy)]'
+                            : 'w-2 bg-[var(--border)]'
+                        }`}
+                      />
+                    ))}
                   </div>
-                </article>
-              </Reveal>
-            ))}
-          </div>
+                  <button
+                    type="button"
+                    onClick={() => scrollToSlide(activeSlide + 1)}
+                    disabled={activeSlide >= reviews.length - 1}
+                    aria-label="Next review"
+                    className="grid h-7 w-7 cursor-pointer place-items-center rounded-full border border-[var(--border)] bg-white text-[var(--navy)] disabled:opacity-35"
+                  >
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Tablet / Desktop Grid */}
+            <div className="hidden grid-cols-1 gap-6 md:grid md:grid-cols-2 lg:grid-cols-3">
+              {reviews.map((review, idx) => (
+                <Reveal key={review.id} delayMs={idx * 50}>
+                  <article className="flex h-full flex-col justify-between rounded-2xl border border-[var(--border)] bg-[var(--ivory)] p-6 transition hover:-translate-y-0.5 hover:border-[var(--gold)]">
+                    <div>
+                      <div className="mb-3 flex items-center gap-1 text-[var(--gold)]">
+                        {Array.from({ length: 5 }).map((_, i) => (
+                          <Star
+                            key={i}
+                            size={15}
+                            fill={i < review.rating ? 'currentColor' : 'none'}
+                            className={i < review.rating ? 'text-[var(--gold)]' : 'text-gray-300'}
+                          />
+                        ))}
+                      </div>
+                      <p className="mb-5 text-sm leading-relaxed text-[var(--charcoal)]">
+                        &ldquo;{review.review_text}&rdquo;
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-3 border-t border-[var(--border)] pt-4">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--lavender)] text-xs font-bold text-[var(--navy)]">
+                        {review.candidate_name.slice(0, 2).toUpperCase()}
+                      </div>
+                      <div>
+                        <div className="text-sm font-bold text-[var(--navy)]">
+                          {review.candidate_name}
+                        </div>
+                        {review.role_or_education && (
+                          <div className="text-xs text-[var(--muted)]">
+                            {review.role_or_education}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                </Reveal>
+              ))}
+            </div>
+          </>
         )}
       </div>
 
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--navy)]/50 p-4 backdrop-blur-xs">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--navy)]/55 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Share your experience"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalOpen(false);
+          }}
+        >
           <div className="animate-modal-in relative w-full max-w-lg rounded-2xl border border-[var(--border)] bg-white p-6 shadow-2xl md:p-8">
             <button
               type="button"
@@ -153,7 +287,7 @@ export function TestimonialsSection({ reviews }: TestimonialsSectionProps) {
               <X size={18} />
             </button>
 
-            <div className="mb-1 text-[11px] font-extrabold uppercase tracking-[2px] text-[var(--gold)]">
+            <div className="mb-1 text-[11px] font-extrabold uppercase tracking-[2px] text-[var(--gold-text)]">
               SHARE FEEDBACK
             </div>
             <h3 className="font-display mb-4 text-2xl font-semibold text-[var(--navy)]">
@@ -211,21 +345,27 @@ export function TestimonialsSection({ reviews }: TestimonialsSectionProps) {
                   <label className="mb-1.5 block text-xs font-bold text-[var(--navy)]">
                     Rating *
                   </label>
-                  <div className="flex gap-2">
+                  <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Session rating">
                     {[1, 2, 3, 4, 5].map((num) => (
                       <button
                         key={num}
                         type="button"
+                        role="radio"
+                        aria-checked={rating === num}
+                        aria-label={`${num} star${num > 1 ? 's' : ''}`}
                         onClick={() => setRating(num)}
-                        className={`cursor-pointer rounded-lg border px-3 py-1.5 text-sm font-bold transition ${
-                          rating >= num
-                            ? 'border-[var(--gold)] bg-[var(--gold-soft)] text-[var(--navy)]'
-                            : 'border-[var(--border)] bg-white text-gray-400'
-                        }`}
+                        className="cursor-pointer rounded-xl p-1.5 transition hover:scale-110 hover:bg-[var(--gold-soft)]/70"
                       >
-                        ★ {num}
+                        <Star
+                          size={26}
+                          fill={rating >= num ? 'currentColor' : 'none'}
+                          className={rating >= num ? 'text-[var(--gold)]' : 'text-gray-300'}
+                        />
                       </button>
                     ))}
+                    <span className="ml-2 text-xs font-bold text-[var(--navy)]">
+                      {rating}/5
+                    </span>
                   </div>
                 </div>
 

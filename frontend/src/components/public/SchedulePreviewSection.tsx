@@ -1,17 +1,22 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  ArrowLeft,
   ArrowRight,
   CalendarClock,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Copy,
   MessageCircle,
   QrCode,
+  ShieldCheck,
   Sparkles,
   User,
   Video,
+  X,
 } from 'lucide-react';
 import { apiRequest } from '../../api/client';
 import {
@@ -59,27 +64,22 @@ interface SchedulePreviewSectionProps {
   onSlotsRefresh: () => Promise<void>;
 }
 
-function addDaysIso(iso: string, days: number): string {
-  const d = new Date(`${iso}T00:00:00`);
-  d.setDate(d.getDate() + days);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function formatShortDatePill(isoDate: string, todayIso: string): { top: string; main: string } {
-  if (isoDate === todayIso) {
-    return { top: 'Today', main: formatDateDisplay(isoDate).replace(/^[A-Za-z]+,\s*/, '') };
-  }
-  if (isoDate === addDaysIso(todayIso, 1)) {
-    return { top: 'Tomorrow', main: formatDateDisplay(isoDate).replace(/^[A-Za-z]+,\s*/, '') };
-  }
+function formatCalendarDayTile(isoDate: string): { dow: string; day: string; monthLabel: string } {
   const d = new Date(`${isoDate}T00:00:00`);
   return {
-    top: d.toLocaleDateString('en-IN', { weekday: 'short' }),
-    main: d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
+    dow: d.toLocaleDateString('en-IN', { weekday: 'short' }),
+    day: String(d.getDate()),
+    monthLabel: d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }),
   };
+}
+
+function getMonthKey(isoDate: string): string {
+  return isoDate.slice(0, 7);
+}
+
+function formatMonthKey(monthKey: string): string {
+  const d = new Date(`${monthKey}-01T00:00:00`);
+  return d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 }
 
 export function SchedulePreviewSection({
@@ -124,6 +124,26 @@ export function SchedulePreviewSection({
 
   const [selectedDate, setSelectedDate] = useState('');
   const [selectedSlotId, setSelectedSlotId] = useState<number | null>(null);
+  const [mobileStep, setMobileStep] = useState<1 | 2>(1);
+  const [isFormModalOpen, setIsFormModalOpen] = useState(false);
+  const [selectedMonthKey, setSelectedMonthKey] = useState<string>('');
+
+  const availableMonths = useMemo(() => {
+    const keys = Array.from(new Set(sortedDates.map(getMonthKey))).sort();
+    return keys;
+  }, [sortedDates]);
+
+  const activeMonthKey = useMemo(() => {
+    if (selectedMonthKey && availableMonths.includes(selectedMonthKey)) return selectedMonthKey;
+    return availableMonths[0] ?? '';
+  }, [selectedMonthKey, availableMonths]);
+
+  const activeMonthIndex = availableMonths.indexOf(activeMonthKey);
+
+  const visibleDates = useMemo(() => {
+    if (!activeMonthKey) return sortedDates;
+    return sortedDates.filter((d) => getMonthKey(d) === activeMonthKey);
+  }, [sortedDates, activeMonthKey]);
 
   const isSlotBookableForPlan = (slot: TimeSlot, plan: PlanId): boolean =>
     plan === 'premium' ? slot.can_book_60 !== false : slot.can_book_30 !== false;
@@ -195,6 +215,54 @@ export function SchedulePreviewSection({
   const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
   const [lastPaymentId, setLastPaymentId] = useState('');
   const [copiedMeetLink, setCopiedMeetLink] = useState(false);
+
+  const isPopupOpen =
+    isFormModalOpen ||
+    Boolean(upiOrder) ||
+    Boolean(pendingVerification) ||
+    Boolean(confirmedBooking);
+
+  const openBookingPopup = () => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setIsFormModalOpen(true);
+  };
+
+  const closeBookingPopup = () => {
+    if (loading) return;
+    if (upiOrder) {
+      setUpiOrder(null);
+      setErrorMsg(null);
+      setIsFormModalOpen(false);
+      return;
+    }
+    if (confirmedBooking) {
+      setConfirmedBooking(null);
+      setSelectedSlotId(null);
+    }
+    if (pendingVerification) {
+      setPendingVerification(null);
+      setSelectedSlotId(null);
+    }
+    setErrorMsg(null);
+    setIsFormModalOpen(false);
+  };
+
+  useEffect(() => {
+    if (!isPopupOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !loading && !upiOrder) {
+        closeBookingPopup();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isPopupOpen, loading, upiOrder, confirmedBooking, pendingVerification]);
 
   const detailsReady =
     fullName.trim().length >= 2 &&
@@ -366,7 +434,7 @@ export function SchedulePreviewSection({
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <Reveal className="mb-10 flex flex-col justify-between gap-4 md:flex-row md:items-end">
           <div className="max-w-2xl">
-            <p className="mb-2 text-[11px] font-extrabold uppercase tracking-[2px] text-[var(--gold)]">
+            <p className="mb-2 text-[11px] font-extrabold uppercase tracking-[2px] text-[var(--gold-text)]">
               SESSION BOOKING &amp; LIVE SLOTS
             </p>
             <h2
@@ -389,349 +457,133 @@ export function SchedulePreviewSection({
           </div>
         </Reveal>
 
-        {confirmedBooking ? (
-          <div className="animate-modal-in editorial-shadow mx-auto max-w-2xl rounded-2xl border border-emerald-200 bg-[var(--ivory)] p-7 text-center sm:p-10">
-            <div className="mx-auto mb-4 grid h-16 w-16 place-items-center rounded-full bg-emerald-100 text-emerald-700">
-              <CheckCircle2 size={34} />
-            </div>
-            <div className="text-xs font-extrabold uppercase tracking-widest text-emerald-700">
-              PAYMENT VERIFIED · SLOT CONFIRMED
-            </div>
-            <h3 className="font-display mt-1 text-2xl font-semibold text-[var(--navy)] sm:text-3xl">
-              You’re booked, {confirmedBooking.candidate?.full_name || fullName}!
-            </h3>
-            <p className="mt-2 text-xs text-[var(--muted)] sm:text-sm">
-              Confirmation details have been sent to {confirmedBooking.candidate?.email || email}.
-            </p>
-
-            <div className="mx-auto mt-6 max-w-md rounded-2xl border border-[var(--border)] bg-white p-5 text-left text-xs">
-              <div className="flex justify-between py-1.5">
-                <span className="text-[var(--muted)]">Booking ID</span>
-                <span className="font-mono-num font-bold text-[var(--navy)]">
-                  #{confirmedBooking.id}
-                </span>
-              </div>
-              {lastPaymentId && (
-                <div className="flex justify-between py-1.5">
-                  <span className="text-[var(--muted)]">Payment ID</span>
-                  <span className="font-mono-num font-bold text-[var(--navy)]">
-                    {lastPaymentId}
-                  </span>
-                </div>
-              )}
-              {confirmedBooking.slot && (
-                <div className="flex justify-between py-1.5">
-                  <span className="text-[var(--muted)]">Date &amp; Time</span>
-                  <span className="font-bold text-[var(--navy)]">
-                    {formatDateDisplay(confirmedBooking.slot.slot_date)} ·{' '}
-                    {formatTime12h(confirmedBooking.slot.start_time)}
-                  </span>
-                </div>
-              )}
-              <div className="flex justify-between py-1.5">
-                <span className="text-[var(--muted)]">Pack Paid</span>
-                <span className="font-mono-num font-bold text-emerald-700">
-                  ₹{confirmedBooking.amount_inr}
-                </span>
-              </div>
-
-              {confirmedBooking.meet_room_code && (
-                <div className="mt-4 space-y-2.5 border-t border-[var(--border)] pt-4">
-                  <div className="flex items-center gap-1.5 font-bold text-[var(--navy)]">
-                    <Video size={15} className="text-[var(--gold)]" />
-                    In-App Live Video Room Ready
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Link
-                      to={`/meet/${confirmedBooking.meet_room_code}`}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--navy)] px-4 py-2.5 text-xs font-bold text-white hover:bg-[var(--navy-light)]"
-                    >
-                      Open Live Meet Room →
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(meetFullUrl);
-                        setCopiedMeetLink(true);
-                        setTimeout(() => setCopiedMeetLink(false), 2000);
-                      }}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--ivory)] px-3.5 py-2.5 text-xs font-bold text-[var(--navy)]"
-                    >
-                      <Copy size={13} />
-                      {copiedMeetLink ? 'Copied!' : 'Copy Room Link'}
-                    </button>
-                    <Link
-                      to={currentUser ? '/account' : '/login'}
-                      className="inline-flex items-center gap-1 rounded-xl border border-[var(--border)] bg-white px-3.5 py-2.5 text-xs font-bold text-[var(--navy)] hover:border-[var(--gold)]"
-                    >
-                      {currentUser ? 'View in My Account →' : 'Sign In to Track Bookings →'}
-                    </Link>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setConfirmedBooking(null);
-                setSelectedSlotId(null);
-              }}
-              className="mt-6 cursor-pointer rounded-xl border border-[var(--border)] bg-white px-5 py-2.5 text-xs font-bold text-[var(--navy)] hover:border-[var(--gold)]"
-            >
-              Book Another Session
-            </button>
-          </div>
-        ) : pendingVerification ? (
-          <div className="editorial-shadow mx-auto max-w-2xl rounded-3xl border border-amber-200 bg-amber-50/60 p-8 text-center">
-            <div className="mx-auto mb-4 grid h-16 w-16 place-items-center rounded-full bg-amber-100 text-amber-700">
-              <Clock size={34} />
-            </div>
-            <div className="text-xs font-extrabold uppercase tracking-[2px] text-amber-800">
-              PAYMENT SUBMITTED · VERIFYING
-            </div>
-            <h3 className="font-display mt-2 text-2xl font-bold text-[var(--navy)] sm:text-3xl">
-              Confirmation Email Within 5 Minutes
-            </h3>
-            <p className="mx-auto mt-2 max-w-lg text-sm text-[var(--muted)]">
-              {pendingVerification.message}
-            </p>
-
-            <div className="mt-6 rounded-2xl border border-[var(--border)] bg-white p-5 text-left text-xs">
-              <div className="flex justify-between py-1.5">
-                <span className="text-[var(--muted)]">Booking ID</span>
-                <span className="font-mono-num font-bold text-[var(--navy)]">
-                  #{pendingVerification.booking.id}
-                </span>
-              </div>
-              <div className="flex justify-between py-1.5">
-                <span className="text-[var(--muted)]">UPI Reference (UTR)</span>
-                <span className="font-mono font-bold text-[var(--navy)]">
-                  {pendingVerification.utr}
-                </span>
-              </div>
-              <div className="flex justify-between py-1.5">
-                <span className="text-[var(--muted)]">Amount</span>
-                <span className="font-mono-num font-bold text-emerald-700">
-                  ₹{pendingVerification.booking.amount_inr}
-                </span>
-              </div>
-              {pendingVerification.booking.slot && (
-                <div className="flex justify-between py-1.5">
-                  <span className="text-[var(--muted)]">Held Slot</span>
-                  <span className="font-bold text-[var(--navy)]">
-                    {formatDateDisplay(pendingVerification.booking.slot.slot_date)} ·{' '}
-                    {formatTime12h(pendingVerification.booking.slot.start_time)}
-                  </span>
-                </div>
-              )}
-              <div className="mt-4 flex flex-wrap gap-2 border-t border-[var(--border)] pt-4">
-                <Link
-                  to={currentUser ? '/account' : '/login'}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--navy)] px-4 py-2.5 text-xs font-bold text-white hover:bg-[var(--navy-light)]"
-                >
-                  {currentUser ? 'Track Status in My Account →' : 'Sign In to Track Status →'}
-                </Link>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setPendingVerification(null);
-                setSelectedSlotId(null);
-              }}
-              className="mt-6 cursor-pointer rounded-xl border border-[var(--border)] bg-white px-5 py-2.5 text-xs font-bold text-[var(--navy)] hover:border-[var(--gold)]"
-            >
-              Back to Booking
-            </button>
-          </div>
-        ) : upiOrder ? (
-          <div className="editorial-shadow mx-auto max-w-xl rounded-3xl border border-[var(--border)] bg-[var(--ivory)] p-6 sm:p-8">
-            <div className="text-center">
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--gold-soft)] px-3 py-1 text-[11px] font-extrabold uppercase tracking-[1.5px] text-[var(--navy)]">
-                <QrCode size={13} /> Scan &amp; Pay via Any UPI App
-              </div>
-              <h3 className="font-display mt-3 text-2xl font-bold text-[var(--navy)]">
-                Pay ₹{upiOrder.amount_inr} to Confirm Slot
-              </h3>
-              <p className="mt-1 text-xs text-[var(--muted)]">
-                Scan with Google Pay, PhonePe, Paytm, or BHIM. Amount ₹{upiOrder.amount_inr} is locked automatically.
-              </p>
-            </div>
-
-            {errorMsg && (
-              <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
-                {errorMsg}
-              </div>
-            )}
-
-            <div className="mt-5 flex flex-col items-center rounded-2xl border border-[var(--border)] bg-white p-5">
-              <img
-                src={upiOrder.qr_data_url}
-                alt={`UPI QR Code for ₹${upiOrder.amount_inr}`}
-                className="h-52 w-52 rounded-xl border border-[var(--border)] p-2"
-              />
-              <div className="mt-3 text-xs font-bold text-[var(--navy)]">
-                {upiOrder.payee_name}
-              </div>
-              <div className="mt-1 font-mono text-xs font-semibold text-[var(--charcoal)]">
-                {upiOrder.upi_id}
-              </div>
-              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(upiOrder.upi_id);
-                    setCopiedUpiId(true);
-                    setTimeout(() => setCopiedUpiId(false), 2000);
-                  }}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--ivory)] px-3 py-1.5 text-[11px] font-bold text-[var(--navy)] hover:border-[var(--gold)]"
-                >
-                  <Copy size={11} />
-                  {copiedUpiId ? 'UPI ID Copied!' : 'Copy UPI ID'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(String(upiOrder.amount_inr));
-                    setCopiedAmount(true);
-                    setTimeout(() => setCopiedAmount(false), 2000);
-                  }}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--ivory)] px-3 py-1.5 text-[11px] font-bold text-[var(--navy)] hover:border-[var(--gold)]"
-                >
-                  <Copy size={11} />
-                  {copiedAmount ? 'Amount Copied!' : `Copy Exact Amount (₹${upiOrder.amount_inr})`}
-                </button>
-              </div>
-              <p className="mt-3 max-w-xs text-center text-[11px] text-[var(--muted)]">
-                On mobile? Screenshot this QR and upload it from your gallery inside GPay / PhonePe / Paytm, or copy the UPI ID &amp; exact amount above.
-              </p>
-              <a
-                href={upiOrder.upi_uri}
-                className="mt-2 inline-flex items-center gap-1.5 rounded-xl border border-[var(--navy)]/20 bg-[var(--lavender)]/50 px-4 py-2 text-xs font-bold text-[var(--navy)] sm:hidden"
-              >
-                Open UPI App to Pay ₹{upiOrder.amount_inr} →
-              </a>
-            </div>
-
-            <form onSubmit={handleSubmitUpiPayment} className="mt-5 space-y-3">
-              <div>
-                <label className="mb-1.5 block text-xs font-bold text-[var(--navy)]">
-                  Enter 12-Digit UPI Reference / UTR Number *
-                </label>
-                <input
-                  type="text"
-                  required
-                  minLength={12}
-                  maxLength={22}
-                  value={utrNumber}
-                  onChange={(e) => setUtrNumber(e.target.value.replace(/\s+/g, '').toUpperCase())}
-                  placeholder="e.g. 435218940123"
-                  className="w-full rounded-xl border border-[var(--border)] bg-white px-4 py-3 font-mono text-sm text-[var(--charcoal)] outline-none focus:border-[var(--navy)]"
-                />
-                <p className="mt-1 text-[11px] text-[var(--muted)]">
-                  Enter the 12-digit UTR / UPI Ref ID (not a PhonePe/Paytm T26... order ID). Confirmation email &amp; meeting link arrive within 5 minutes of verification.
-                </p>
-              </div>
-
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[var(--gold)] px-5 py-3.5 text-sm font-extrabold text-[var(--navy)] shadow-sm transition hover:brightness-105 disabled:opacity-60"
-                >
-                  {loading ? 'Submitting...' : 'I Have Paid — Submit for Confirmation'}
-                  <ArrowRight size={16} />
-                </button>
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => {
-                    setUpiOrder(null);
-                    setErrorMsg(null);
-                  }}
-                  className="cursor-pointer rounded-xl border border-[var(--border)] bg-white px-4 py-3 text-xs font-bold text-[var(--muted)] hover:text-[var(--navy)]"
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          </div>
-        ) : (
-          <div className="space-y-6">
-            {/* Live 3-Step Booking Progress Bar */}
-            <div className="grid grid-cols-1 gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--ivory)] p-3 sm:grid-cols-3">
-              {[
-                {
-                  num: 1,
-                  title: 'Pack Chosen',
-                  sub: `${activePlan.shortName} · ₹${activePlan.priceInr} (${activePlan.durationMinutes}m)`,
-                  done: true,
-                },
-                {
-                  num: 2,
-                  title: 'Date & Time Slot',
-                  sub: selectedSlotObj
-                    ? `${formatDateDisplay(selectedSlotObj.slot_date)} · ${formatTime12h(
-                        selectedSlotObj.start_time
-                      )}`
-                    : 'Tap an available slot',
-                  done: Boolean(selectedSlotObj),
-                },
-                {
-                  num: 3,
-                  title: 'Your Details & Pay',
-                  sub: detailsReady ? 'Details ready to confirm' : 'Fill name, phone & goal',
-                  done: detailsReady,
-                },
-              ].map((item) => (
-                <div
-                  key={item.num}
-                  className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 transition ${
-                    item.done
-                      ? 'border-emerald-200 bg-white'
-                      : 'border-[var(--border)] bg-white/60'
-                  }`}
-                >
-                  <span
-                    className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-bold ${
-                      item.done
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-[var(--lavender)] text-[var(--navy)]'
+        <div className="space-y-4 sm:space-y-6">
+          {/* MOBILE INTERACTIVE STEPPER (Plan > Date & Time > Details Popup) */}
+          <div className="flex items-center justify-between gap-1 rounded-2xl border border-[var(--border)] bg-[var(--ivory)] p-1.5 lg:hidden">
+            {(
+              [
+                { num: 1 as const, label: 'Plan', done: true },
+                { num: 2 as const, label: 'Date & Time', done: Boolean(selectedSlotObj) },
+                { num: 3 as const, label: 'Details', done: detailsReady },
+              ] as const
+            ).map((step, idx) => {
+              const active = step.num !== 3 && mobileStep === step.num;
+              const completed =
+                (step.num === 1 && mobileStep === 2) ||
+                (step.num === 2 && Boolean(selectedSlotObj) && mobileStep !== 2);
+              return (
+                <div key={step.num} className="flex flex-1 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (step.num === 3) {
+                        openBookingPopup();
+                      } else {
+                        setMobileStep(step.num);
+                      }
+                    }}
+                    className={`flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-[11px] font-bold transition ${
+                      active
+                        ? 'bg-[var(--navy)] text-white shadow-xs'
+                        : completed
+                        ? 'bg-white text-emerald-700'
+                        : 'text-[var(--muted)] hover:text-[var(--navy)]'
                     }`}
                   >
-                    {item.done ? <Check size={14} /> : item.num}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-[var(--navy)]">{item.title}</div>
-                    <div className="truncate text-[11px] text-[var(--muted)]">{item.sub}</div>
-                  </div>
+                    <span
+                      className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] font-extrabold ${
+                        active
+                          ? 'bg-[var(--gold)] text-[var(--navy)]'
+                          : completed
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-[var(--lavender)] text-[var(--navy)]'
+                      }`}
+                    >
+                      {completed && !active ? <Check size={11} /> : step.num}
+                    </span>
+                    <span className="truncate">{step.label}</span>
+                  </button>
+                  {idx < 2 && (
+                    <ChevronRight size={13} className="shrink-0 text-[var(--muted)]/60" />
+                  )}
                 </div>
-              ))}
-            </div>
+              );
+            })}
+          </div>
 
-          <form
-            onSubmit={handleBookAndPay}
-            className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12"
-          >
-            {/* LEFT COLUMN: 3-STEP BOOKING FORM */}
+          {/* DESKTOP 3-STEP PROGRESS BAR */}
+          <div className="hidden grid-cols-3 gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--ivory)] p-3 lg:grid">
+            {[
+              {
+                num: 1,
+                title: 'Pack Chosen',
+                sub: `${activePlan.shortName} · ₹${activePlan.priceInr} (${activePlan.durationMinutes}m)`,
+                done: true,
+              },
+              {
+                num: 2,
+                title: 'Date & Time Slot',
+                sub: selectedSlotObj
+                  ? `${formatDateDisplay(selectedSlotObj.slot_date)} · ${formatTime12h(
+                      selectedSlotObj.start_time
+                    )}`
+                  : 'Tap an available slot',
+                done: Boolean(selectedSlotObj),
+              },
+              {
+                num: 3,
+                title: 'Your Details & Pay',
+                sub: detailsReady ? 'Details ready in popup' : 'Opens in a quick popup',
+                done: detailsReady,
+              },
+            ].map((item) => (
+              <div
+                key={item.num}
+                className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 transition ${
+                  item.done
+                    ? 'border-emerald-200 bg-white'
+                    : 'border-[var(--border)] bg-white/60'
+                }`}
+              >
+                <span
+                  className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-bold ${
+                    item.done
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-[var(--lavender)] text-[var(--navy)]'
+                  }`}
+                >
+                  {item.done ? <Check size={14} /> : item.num}
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[var(--navy)]">{item.title}</div>
+                  <div className="truncate text-[11px] text-[var(--muted)]">{item.sub}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:gap-8">
+            {/* LEFT COLUMN: PLAN & SLOT PICKER */}
             <div className="space-y-6 lg:col-span-7">
               {/* STEP 1: PACK & FOCUS */}
-              <div className="editorial-shadow rounded-2xl border border-[var(--border)] bg-[var(--ivory)] p-5 sm:p-6">
-                <div className="mb-4 flex items-center justify-between gap-2">
+              <div
+                className={`editorial-shadow rounded-2xl border border-[var(--border)] bg-[var(--ivory)] p-4 sm:p-6 ${
+                  mobileStep === 1 ? 'block' : 'hidden lg:block'
+                }`}
+              >
+                <div className="mb-3.5 flex items-center justify-between gap-2 sm:mb-4">
                   <span className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[var(--navy)]">
                     <span className="grid h-6 w-6 place-items-center rounded-lg bg-[var(--navy)] text-[11px] font-bold text-[var(--gold)]">
                       1
                     </span>
-                    Choose Your Session Pack
+                    Select a Plan
                   </span>
-                  <span className="text-xs font-semibold text-[var(--muted)]">
+                  <span className="text-[11px] font-semibold text-[var(--muted)] sm:text-xs">
                     Live 1:1 Video
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
                   {plans.map((plan) => {
                     const selected = activePlan.id === plan.id;
                     return (
@@ -739,48 +591,48 @@ export function SchedulePreviewSection({
                         key={plan.id}
                         type="button"
                         onClick={() => onChangePlanId(plan.id)}
-                        className={`flex cursor-pointer flex-col justify-between rounded-xl border-2 p-4 text-left transition ${
+                        className={`flex cursor-pointer flex-col justify-between rounded-xl border-2 p-3 text-left transition sm:p-4 ${
                           selected
-                            ? 'border-[var(--navy)] bg-white shadow-sm'
-                            : 'border-[var(--border)] bg-white/70 hover:border-[var(--gold)]'
+                            ? 'border-[var(--gold)] bg-[var(--gold-soft)]/70 shadow-sm lg:border-[var(--navy)] lg:bg-white'
+                            : 'border-[var(--border)] bg-white/80 hover:border-[var(--gold)]'
                         }`}
                       >
                         <div>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-[var(--navy)]">
-                              {plan.shortName} Pack
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span className="text-xs font-extrabold text-[var(--navy)]">
+                              {plan.shortName}
                             </span>
                             <span
-                              className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold uppercase sm:px-2 sm:text-[10px] ${
                                 plan.recommended
                                   ? 'bg-[var(--navy)] text-[var(--gold)]'
-                                  : 'bg-[var(--gold-soft)] text-[var(--navy)]'
+                                  : 'bg-[var(--lavender)] text-[var(--navy)]'
                               }`}
                             >
-                              {plan.badgeLabel}
+                              {plan.recommended ? 'Popular' : 'Starter'}
                             </span>
                           </div>
-                          <div className="mt-2 flex items-baseline gap-1.5">
-                            <span className="font-mono-num text-2xl font-bold text-[var(--navy)]">
+                          <div className="mt-1.5 flex items-baseline gap-1">
+                            <span className="font-mono-num text-xl font-extrabold text-[var(--navy)] sm:text-2xl">
                               ₹{plan.priceInr}
                             </span>
-                            <span className="text-xs font-medium text-[var(--muted)]">
-                              · {plan.durationMinutes} mins
-                            </span>
                           </div>
-                          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--muted)]">
+                          <div className="mt-0.5 text-[11px] font-semibold text-[var(--muted)]">
+                            {plan.durationMinutes} Minutes
+                          </div>
+                          <p className="mt-1.5 hidden text-[11px] leading-relaxed text-[var(--muted)] sm:block">
                             {plan.id === 'standard'
                               ? 'Career direction, resume tips & focused Q&A.'
                               : 'Mock interview, English confidence & 15-day support.'}
                           </p>
                         </div>
-                        <div className="mt-3 flex items-center gap-1.5 text-[11px] font-bold text-[var(--navy)]">
+                        <div className="mt-2.5 flex items-center gap-1 text-[10px] font-bold text-[var(--navy)] sm:mt-3 sm:text-[11px]">
                           {selected ? (
                             <>
-                              <Check size={13} className="text-emerald-700" /> Selected
+                              <Check size={12} className="text-emerald-700" /> Selected
                             </>
                           ) : (
-                            'Select Pack'
+                            'Tap to choose'
                           )}
                         </div>
                       </button>
@@ -804,20 +656,33 @@ export function SchedulePreviewSection({
                     ))}
                   </select>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => setMobileStep(2)}
+                  className="mt-4 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[var(--navy)] px-5 py-3 text-sm font-bold text-white shadow-xs transition active:scale-[0.99] lg:hidden"
+                >
+                  Continue to Date &amp; Time
+                  <ArrowRight size={16} className="text-[var(--gold)]" />
+                </button>
               </div>
 
-              {/* STEP 2: DATE PILLS & TIME SLOTS (NO CALENDAR) */}
-              <div className="editorial-shadow rounded-2xl border border-[var(--border)] bg-[var(--ivory)] p-5 sm:p-6">
-                <div className="mb-4 flex items-center justify-between gap-2">
+              {/* STEP 2: CALENDAR STRIP & REAL AVAILABLE TIME SLOTS */}
+              <div
+                className={`editorial-shadow rounded-2xl border border-[var(--border)] bg-[var(--ivory)] p-4 sm:p-6 ${
+                  mobileStep === 2 ? 'block' : 'hidden lg:block'
+                }`}
+              >
+                <div className="mb-3.5 flex items-center justify-between gap-2 sm:mb-4">
                   <span className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[var(--navy)]">
                     <span className="grid h-6 w-6 place-items-center rounded-lg bg-[var(--navy)] text-[11px] font-bold text-[var(--gold)]">
                       2
                     </span>
-                    Pick an Open Date &amp; Time Slot (IST)
+                    Select Date &amp; Time (IST)
                   </span>
                   {selectedSlotObj && (
-                    <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700">
-                      Slot Selected ✓
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-700 sm:text-[11px]">
+                      Selected ✓
                     </span>
                   )}
                 </div>
@@ -829,25 +694,63 @@ export function SchedulePreviewSection({
                       No open slots published right now
                     </p>
                     <p className="mt-1 text-xs text-[var(--muted)]">
-                      Fill in your details below and click <strong>Save Enquiry Only</strong> — we
-                      will notify you as soon as new slots open.
+                      Click <strong>Save My Enquiry</strong> — we will notify you as soon as new slots open.
                     </p>
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    {/* Date Pills */}
-                    <div>
-                      <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
-                        Available Dates
+                    {/* Calendar Month Header + Horizontal Day Strip */}
+                    <div className="rounded-2xl border border-[var(--border)] bg-white p-3.5">
+                      <div className="mb-3 flex items-center justify-between">
+                        <button
+                          type="button"
+                          disabled={activeMonthIndex <= 0}
+                          onClick={() => {
+                            if (activeMonthIndex > 0) {
+                              const prevMonth = availableMonths[activeMonthIndex - 1];
+                              setSelectedMonthKey(prevMonth);
+                              const firstDate = sortedDates.find((d) => getMonthKey(d) === prevMonth);
+                              if (firstDate) setSelectedDate(firstDate);
+                            }
+                          }}
+                          aria-label="Previous month"
+                          className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-[var(--border)] text-[var(--navy)] transition hover:border-[var(--gold)] disabled:cursor-not-allowed disabled:opacity-35"
+                        >
+                          <ChevronLeft size={16} />
+                        </button>
+                        <div className="text-xs font-extrabold text-[var(--navy)] sm:text-sm">
+                          {activeMonthKey ? formatMonthKey(activeMonthKey) : 'Available Dates'}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={
+                            activeMonthIndex < 0 ||
+                            activeMonthIndex >= availableMonths.length - 1
+                          }
+                          onClick={() => {
+                            if (activeMonthIndex < availableMonths.length - 1) {
+                              const nextMonth = availableMonths[activeMonthIndex + 1];
+                              setSelectedMonthKey(nextMonth);
+                              const firstDate = sortedDates.find((d) => getMonthKey(d) === nextMonth);
+                              if (firstDate) setSelectedDate(firstDate);
+                            }
+                          }}
+                          aria-label="Next month"
+                          className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-[var(--border)] text-[var(--navy)] transition hover:border-[var(--gold)] disabled:cursor-not-allowed disabled:opacity-35"
+                        >
+                          <ChevronRight size={16} />
+                        </button>
                       </div>
-                      <div className="flex flex-wrap gap-2">
-                        {sortedDates.map((iso) => {
+
+                      <div className="no-scrollbar flex snap-x snap-mandatory gap-2 overflow-x-auto pb-1">
+                        {visibleDates.map((iso) => {
                           const daySlots = slotsByDate.get(iso) ?? [];
                           const compatibleCount = daySlots.filter((s) =>
                             isSlotBookableForPlan(s, activePlan.id)
                           ).length;
                           const isSelected = activeDate === iso;
-                          const label = formatShortDatePill(iso, todayIso);
+                          const tile = formatCalendarDayTile(iso);
+                          const isToday = iso === todayIso;
                           return (
                             <button
                               key={iso}
@@ -859,63 +762,85 @@ export function SchedulePreviewSection({
                                 );
                                 if (first) setSelectedSlotId(first.id);
                               }}
-                              className={`cursor-pointer rounded-xl border px-3.5 py-2 text-left transition ${
+                              className={`flex min-w-[64px] shrink-0 snap-start cursor-pointer flex-col items-center rounded-xl border-2 px-2.5 py-2.5 transition ${
                                 isSelected
-                                  ? 'border-[var(--navy)] bg-[var(--navy)] text-white shadow-xs'
-                                  : 'border-[var(--border)] bg-white text-[var(--navy)] hover:border-[var(--gold)]'
+                                  ? 'border-[var(--navy)] bg-[var(--navy)] text-white shadow-sm'
+                                  : 'border-[var(--border)] bg-[var(--ivory)] text-[var(--navy)] hover:border-[var(--gold)]'
                               }`}
                             >
-                              <div
+                              <span
                                 className={`text-[10px] font-bold uppercase tracking-wider ${
                                   isSelected ? 'text-[var(--gold)]' : 'text-[var(--muted)]'
                                 }`}
                               >
-                                {label.top}
-                              </div>
-                              <div className="mt-0.5 flex items-center gap-2">
-                                <span className="text-xs font-bold">{label.main}</span>
+                                {isToday ? 'Today' : tile.dow}
+                              </span>
+                              <span className="font-mono-num mt-0.5 text-lg font-extrabold leading-none">
+                                {tile.day}
+                              </span>
+                              <span
+                                className={`mt-1.5 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                                  isSelected
+                                    ? 'bg-white/15 text-white'
+                                    : compatibleCount > 0
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-amber-50 text-amber-700'
+                                }`}
+                              >
                                 <span
-                                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                                  className={`h-1.5 w-1.5 rounded-full ${
                                     isSelected
-                                      ? 'bg-white/15 text-white'
+                                      ? 'bg-[var(--gold)]'
                                       : compatibleCount > 0
-                                      ? 'bg-emerald-50 text-emerald-700'
-                                      : 'bg-amber-50 text-amber-700'
+                                      ? 'bg-emerald-600'
+                                      : 'bg-amber-500'
                                   }`}
-                                >
-                                  {compatibleCount}
-                                </span>
-                              </div>
+                                />
+                                {compatibleCount}
+                              </span>
                             </button>
                           );
                         })}
                       </div>
                     </div>
 
-                    {/* Plain-Language Availability Banner */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-[11px] text-emerald-950">
-                      <div className="flex flex-wrap items-center gap-2 font-semibold">
+                    {/* Plain-Language Availability Banner + Next Available Shortcut */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-950">
+                      <div className="flex flex-wrap items-center gap-1.5 font-semibold">
                         <span className="inline-block h-2 w-2 rounded-full bg-emerald-600" />
                         <span>
-                          Open on <strong>{activeDate ? formatDateDisplay(activeDate) : ''}</strong>:
+                          <strong>{activeDate ? formatDateDisplay(activeDate) : ''}</strong>:
                         </span>
                         <span className="rounded-md bg-white px-2 py-0.5 font-bold text-[var(--navy)]">
-                          {count30ForDate} slots for 30m (₹{plans[0].priceInr})
+                          {count30ForDate} × 30m
                         </span>
                         <span className="rounded-md bg-white px-2 py-0.5 font-bold text-[var(--navy)]">
-                          {count60ForDate} slots for 60m (₹{plans[1].priceInr})
+                          {count60ForDate} × 60m
                         </span>
                       </div>
-                      <span className="font-medium text-emerald-800">
-                        30-min break kept between sessions
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextSlot = futureSlots.find((s) =>
+                            isSlotBookableForPlan(s, activePlan.id)
+                          );
+                          if (!nextSlot) return;
+                          setSelectedMonthKey(getMonthKey(nextSlot.slot_date));
+                          setSelectedDate(nextSlot.slot_date);
+                          setSelectedSlotId(nextSlot.id);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--navy)] px-2.5 py-1 text-[10px] font-bold text-[var(--gold)] transition hover:bg-[var(--navy-light)]"
+                      >
+                        <Sparkles size={11} />
+                        Next Available
+                      </button>
                     </div>
 
-                    {/* Time Slots Grid */}
+                    {/* Time Slots Grid (grouped by Morning / Afternoon / Evening when 4+ slots) */}
                     <div>
                       <div className="mb-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
                         <span>
-                          Tap a {activePlan.durationMinutes}-min Time Slot ({activePlan.shortName} Pack)
+                          {activePlan.durationMinutes}-min Slots ({activePlan.shortName})
                         </span>
                         {activeDate && (
                           <span className="normal-case text-[var(--navy)]">
@@ -923,8 +848,8 @@ export function SchedulePreviewSection({
                           </span>
                         )}
                       </div>
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                        {slotsForDate.map((slot) => {
+                      {(() => {
+                        const renderSlotCard = (slot: TimeSlot) => {
                           const canBookCurrent = isSlotBookableForPlan(slot, activePlan.id);
                           const canBook30 = isSlotBookableForPlan(slot, 'standard');
                           const canBook60 = isSlotBookableForPlan(slot, 'premium');
@@ -973,7 +898,7 @@ export function SchedulePreviewSection({
                               key={slot.id}
                               type="button"
                               onClick={() => setSelectedSlotId(slot.id)}
-                              className={`flex cursor-pointer flex-col justify-between gap-2 rounded-xl border-2 px-3.5 py-3 text-left transition active:scale-[0.99] ${
+                              className={`flex cursor-pointer flex-col justify-between gap-1.5 rounded-xl border-2 px-3.5 py-3 text-left transition active:scale-[0.99] ${
                                 isSel
                                   ? 'border-[var(--navy)] bg-white shadow-xs'
                                   : 'border-[var(--border)] bg-white/90 hover:border-[var(--gold)]'
@@ -983,7 +908,7 @@ export function SchedulePreviewSection({
                                 <div className="flex items-center gap-2">
                                   <Clock
                                     size={15}
-                                    className={isSel ? 'text-[var(--gold)]' : 'text-[var(--muted)]'}
+                                    className={isSel ? 'text-[var(--gold-text)]' : 'text-[var(--muted)]'}
                                   />
                                   <div>
                                     <div className="tabular-nums text-xs font-bold text-[var(--navy)]">
@@ -1013,24 +938,536 @@ export function SchedulePreviewSection({
                               </div>
                             </button>
                           );
-                        })}
-                      </div>
+                        };
+
+                        if (slotsForDate.length < 4) {
+                          return (
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-2.5">
+                              {slotsForDate.map(renderSlotCard)}
+                            </div>
+                          );
+                        }
+
+                        const groups = [
+                          {
+                            label: 'Morning (Before 12 PM)',
+                            items: slotsForDate.filter((s) => Number(s.start_time.split(':')[0]) < 12),
+                          },
+                          {
+                            label: 'Afternoon (12 PM – 5 PM)',
+                            items: slotsForDate.filter((s) => {
+                              const h = Number(s.start_time.split(':')[0]);
+                              return h >= 12 && h < 17;
+                            }),
+                          },
+                          {
+                            label: 'Evening (5 PM Onwards)',
+                            items: slotsForDate.filter((s) => Number(s.start_time.split(':')[0]) >= 17),
+                          },
+                        ].filter((g) => g.items.length > 0);
+
+                        return (
+                          <div className="space-y-3.5">
+                            {groups.map((group) => (
+                              <div key={group.label}>
+                                <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-[var(--muted)]">
+                                  <span>{group.label}</span>
+                                  <span>{group.items.length} slot{group.items.length > 1 ? 's' : ''}</span>
+                                </div>
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-2.5">
+                                  {group.items.map(renderSlotCard)}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 )}
-              </div>
 
-              {/* STEP 3: CANDIDATE DETAILS */}
-              <div className="editorial-shadow rounded-2xl border border-[var(--border)] bg-[var(--ivory)] p-5 sm:p-6">
-                <div className="mb-4 flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[var(--navy)]">
-                  <span className="grid h-6 w-6 place-items-center rounded-lg bg-[var(--navy)] text-[11px] font-bold text-[var(--gold)]">
-                    3
-                  </span>
-                  Your Details
+                <div className="mt-4 flex gap-2 lg:hidden">
+                  <button
+                    type="button"
+                    onClick={() => setMobileStep(1)}
+                    className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-[var(--border)] bg-white px-4 py-3 text-xs font-bold text-[var(--navy)]"
+                  >
+                    <ArrowLeft size={14} />
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openBookingPopup}
+                    className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[var(--gold)] px-4 py-3 text-sm font-extrabold text-[var(--navy)] shadow-xs transition hover:brightness-105 active:scale-[0.99]"
+                  >
+                    {effectiveSlotId ? 'Continue to Details & Pay' : 'Fill Enquiry Form'}
+                    <ArrowRight size={16} />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* RIGHT COLUMN: INLINE STICKY SUMMARY (OPENS POPUP) */}
+            <div className="hidden lg:sticky lg:top-24 lg:col-span-5 lg:block">
+              <div className="editorial-shadow overflow-hidden rounded-2xl border border-[var(--border)] bg-white">
+                <div className="bg-[var(--navy)] px-6 py-5 text-white">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[var(--gold)]">
+                      <Sparkles size={12} /> Booking Summary
+                    </span>
+                    <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold">
+                      {activePlan.durationMinutes} mins
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-baseline justify-between gap-2">
+                    <h3 className="font-display text-xl font-semibold text-white">
+                      {activePlan.name}
+                    </h3>
+                    <span className="font-mono-num text-2xl font-bold text-[var(--gold)]">
+                      ₹{activePlan.priceInr}
+                    </span>
+                  </div>
                 </div>
 
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-5 p-6">
+                  <div className="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--ivory)] p-4 text-xs">
+                    <div className="flex justify-between gap-3">
+                      <span className="text-[var(--muted)]">Focus Topic</span>
+                      <span className="text-right font-semibold text-[var(--navy)]">
+                        {selectedService}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span className="text-[var(--muted)]">Date &amp; Slot</span>
+                      <span className="text-right font-bold text-[var(--navy)]">
+                        {selectedSlotObj
+                          ? `${formatDateDisplay(selectedSlotObj.slot_date)} · ${formatTime12h(
+                              selectedSlotObj.start_time
+                            )}–${formatTime12h(
+                              getSlotEndForPlan(
+                                selectedSlotObj,
+                                activePlan.id,
+                                activePlan.durationMinutes
+                              )
+                            )}`
+                          : 'No open slot selected'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span className="text-[var(--muted)]">Slot Status</span>
+                      <span
+                        className={`text-right font-bold ${
+                          selectedSlotObj ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {selectedSlotObj
+                          ? 'Available · Break gap clear'
+                          : 'Choose an open slot'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span className="text-[var(--muted)]">How You Join</span>
+                      <span className="text-right font-semibold text-[var(--navy)]">
+                        Direct link on this website
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-3 border-t border-[var(--border)] pt-2.5 text-sm">
+                      <span className="font-bold text-[var(--navy)]">Total Payable</span>
+                      <span className="font-mono-num font-extrabold text-[var(--navy)]">
+                        ₹{activePlan.priceInr}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      onClick={openBookingPopup}
+                      className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[var(--gold)] px-6 py-3.5 text-sm font-extrabold text-[var(--navy)] shadow-sm transition hover:brightness-105"
+                    >
+                      {effectiveSlotId
+                        ? 'Continue to Details & Pay'
+                        : 'Save My Enquiry (No Slot Yet)'}
+                      <ArrowRight size={16} />
+                    </button>
+
+                    <div className="flex items-center justify-center gap-1.5 rounded-lg bg-emerald-50 py-1.5 text-[11px] font-semibold text-emerald-800">
+                      <ShieldCheck size={13} className="text-emerald-600" />
+                      Form opens in a quick popup · Confirmed in 5 mins
+                    </div>
+
+                    {whatsappUrl && (
+                      <a
+                        href={whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex w-full items-center justify-center gap-1.5 pt-1 text-xs font-bold text-emerald-700 hover:underline"
+                      >
+                        <MessageCircle size={14} /> Have a quick doubt? Chat on WhatsApp
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* CENTERED POPUP MODAL: DETAILS, UPI PAYMENT & CONFIRMATION */}
+      {isPopupOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Booking Details and Payment"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !loading && !upiOrder) {
+              closeBookingPopup();
+            }
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#101C3A]/65 p-3 backdrop-blur-sm sm:p-6"
+        >
+          <div className="animate-modal-in relative flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-2xl">
+            {/* Modal Header */}
+            <div className="flex items-start justify-between gap-3 bg-[var(--navy)] px-5 py-4 text-white sm:px-6">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-[1.8px] text-[var(--gold)] sm:text-[11px]">
+                  <Sparkles size={12} />
+                  {confirmedBooking
+                    ? 'Booking Confirmed'
+                    : pendingVerification
+                    ? 'Payment Submitted'
+                    : upiOrder
+                    ? 'Scan & Pay via UPI'
+                    : 'Step 3 · Your Details & Payment'}
+                </div>
+                <h3 className="font-display mt-0.5 truncate text-lg font-semibold text-white sm:text-xl">
+                  {confirmedBooking
+                    ? `You're booked, ${confirmedBooking.candidate?.full_name || fullName}!`
+                    : pendingVerification
+                    ? 'Verification in Progress'
+                    : upiOrder
+                    ? `Pay ₹${upiOrder.amount_inr} to Confirm Slot`
+                    : `${activePlan.name} · ₹${activePlan.priceInr}`}
+                </h3>
+                {!confirmedBooking && !pendingVerification && !upiOrder && (
+                  <p className="mt-0.5 truncate text-[11px] text-white/75">
+                    {selectedSlotObj
+                      ? `${formatDateDisplay(selectedSlotObj.slot_date)} · ${formatTime12h(
+                          selectedSlotObj.start_time
+                        )}–${formatTime12h(
+                          getSlotEndForPlan(
+                            selectedSlotObj,
+                            activePlan.id,
+                            activePlan.durationMinutes
+                          )
+                        )} (${activePlan.durationMinutes}m IST)`
+                      : 'No slot selected — you can save an enquiry'}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={closeBookingPopup}
+                aria-label="Close popup"
+                className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/20 disabled:opacity-40"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Modal Scrollable Body */}
+            <div className="overflow-y-auto p-5 sm:p-6">
+              {confirmedBooking ? (
+                <div className="text-center">
+                  <div className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-full bg-emerald-100 text-emerald-700">
+                    <CheckCircle2 size={30} />
+                  </div>
+                  <div className="text-xs font-extrabold uppercase tracking-widest text-emerald-700">
+                    PAYMENT VERIFIED · SLOT CONFIRMED
+                  </div>
+                  <p className="mt-1.5 text-xs text-[var(--muted)] sm:text-sm">
+                    Confirmation details have been sent to {confirmedBooking.candidate?.email || email}.
+                  </p>
+
+                  <div className="mx-auto mt-5 max-w-md rounded-2xl border border-[var(--border)] bg-[var(--ivory)] p-4 text-left text-xs">
+                    <div className="flex justify-between py-1.5">
+                      <span className="text-[var(--muted)]">Booking ID</span>
+                      <span className="font-mono-num font-bold text-[var(--navy)]">
+                        #{confirmedBooking.id}
+                      </span>
+                    </div>
+                    {lastPaymentId && (
+                      <div className="flex justify-between py-1.5">
+                        <span className="text-[var(--muted)]">Payment ID</span>
+                        <span className="font-mono-num font-bold text-[var(--navy)]">
+                          {lastPaymentId}
+                        </span>
+                      </div>
+                    )}
+                    {confirmedBooking.slot && (
+                      <div className="flex justify-between py-1.5">
+                        <span className="text-[var(--muted)]">Date &amp; Time</span>
+                        <span className="font-bold text-[var(--navy)]">
+                          {formatDateDisplay(confirmedBooking.slot.slot_date)} ·{' '}
+                          {formatTime12h(confirmedBooking.slot.start_time)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex justify-between py-1.5">
+                      <span className="text-[var(--muted)]">Pack Paid</span>
+                      <span className="font-mono-num font-bold text-emerald-700">
+                        ₹{confirmedBooking.amount_inr}
+                      </span>
+                    </div>
+
+                    {confirmedBooking.meet_room_code && (
+                      <div className="mt-3.5 space-y-2.5 border-t border-[var(--border)] pt-3.5">
+                        <div className="flex items-center gap-1.5 font-bold text-[var(--navy)]">
+                          <Video size={15} className="text-[var(--gold)]" />
+                          In-App Live Video Room Ready
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <Link
+                            to={`/meet/${confirmedBooking.meet_room_code}`}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--navy)] px-4 py-2.5 text-xs font-bold text-white hover:bg-[var(--navy-light)]"
+                          >
+                            Open Live Meet Room →
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(meetFullUrl);
+                              setCopiedMeetLink(true);
+                              setTimeout(() => setCopiedMeetLink(false), 2000);
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-[var(--border)] bg-white px-3.5 py-2.5 text-xs font-bold text-[var(--navy)]"
+                          >
+                            <Copy size={13} />
+                            {copiedMeetLink ? 'Copied!' : 'Copy Room Link'}
+                          </button>
+                          <Link
+                            to={currentUser ? '/account' : '/login'}
+                            className="inline-flex items-center gap-1 rounded-xl border border-[var(--border)] bg-white px-3.5 py-2.5 text-xs font-bold text-[var(--navy)] hover:border-[var(--gold)]"
+                          >
+                            {currentUser ? 'View in My Account →' : 'Sign In to Track Bookings →'}
+                          </Link>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={closeBookingPopup}
+                    className="mt-5 cursor-pointer rounded-xl border border-[var(--border)] bg-white px-5 py-2.5 text-xs font-bold text-[var(--navy)] hover:border-[var(--gold)]"
+                  >
+                    Done · Close Window
+                  </button>
+                </div>
+              ) : pendingVerification ? (
+                <div className="text-center">
+                  <div className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-full bg-amber-100 text-amber-700">
+                    <Clock size={30} />
+                  </div>
+                  <div className="text-xs font-extrabold uppercase tracking-[2px] text-amber-800">
+                    PAYMENT SUBMITTED · VERIFYING
+                  </div>
+                  <h4 className="font-display mt-1.5 text-xl font-bold text-[var(--navy)]">
+                    Confirmation Email Within 5 Minutes
+                  </h4>
+                  <p className="mx-auto mt-1.5 max-w-md text-xs text-[var(--muted)] sm:text-sm">
+                    {pendingVerification.message}
+                  </p>
+
+                  <div className="mt-5 rounded-2xl border border-[var(--border)] bg-[var(--ivory)] p-4 text-left text-xs">
+                    <div className="flex justify-between py-1.5">
+                      <span className="text-[var(--muted)]">Booking ID</span>
+                      <span className="font-mono-num font-bold text-[var(--navy)]">
+                        #{pendingVerification.booking.id}
+                      </span>
+                    </div>
+                    <div className="flex justify-between py-1.5">
+                      <span className="text-[var(--muted)]">UPI Reference (UTR)</span>
+                      <span className="font-mono font-bold text-[var(--navy)]">
+                        {pendingVerification.utr}
+                      </span>
+                    </div>
+                    <div className="flex justify-between py-1.5">
+                      <span className="text-[var(--muted)]">Amount</span>
+                      <span className="font-mono-num font-bold text-emerald-700">
+                        ₹{pendingVerification.booking.amount_inr}
+                      </span>
+                    </div>
+                    {pendingVerification.booking.slot && (
+                      <div className="flex justify-between py-1.5">
+                        <span className="text-[var(--muted)]">Held Slot</span>
+                        <span className="font-bold text-[var(--navy)]">
+                          {formatDateDisplay(pendingVerification.booking.slot.slot_date)} ·{' '}
+                          {formatTime12h(pendingVerification.booking.slot.start_time)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="mt-3.5 flex flex-wrap gap-2 border-t border-[var(--border)] pt-3.5">
+                      <Link
+                        to={currentUser ? '/account' : '/login'}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--navy)] px-4 py-2.5 text-xs font-bold text-white hover:bg-[var(--navy-light)]"
+                      >
+                        {currentUser ? 'Track Status in My Account →' : 'Sign In to Track Status →'}
+                      </Link>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={closeBookingPopup}
+                    className="mt-5 cursor-pointer rounded-xl border border-[var(--border)] bg-white px-5 py-2.5 text-xs font-bold text-[var(--navy)] hover:border-[var(--gold)]"
+                  >
+                    Done · Close Window
+                  </button>
+                </div>
+              ) : upiOrder ? (
+                <div>
+                  <p className="text-center text-xs text-[var(--muted)]">
+                    Scan with Google Pay, PhonePe, Paytm, or BHIM. Amount ₹{upiOrder.amount_inr} is locked automatically.
+                  </p>
+
+                  {errorMsg && (
+                    <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
+                      {errorMsg}
+                    </div>
+                  )}
+
+                  <div className="mt-4 flex flex-col items-center rounded-2xl border border-[var(--border)] bg-[var(--ivory)] p-4 sm:p-5">
+                    <img
+                      src={upiOrder.qr_data_url}
+                      alt={`UPI QR Code for ₹${upiOrder.amount_inr}`}
+                      className="h-48 w-48 rounded-xl border border-[var(--border)] bg-white p-2 sm:h-52 sm:w-52"
+                    />
+                    <div className="mt-2.5 text-xs font-bold text-[var(--navy)]">
+                      {upiOrder.payee_name}
+                    </div>
+                    <div className="mt-0.5 font-mono text-xs font-semibold text-[var(--charcoal)]">
+                      {upiOrder.upi_id}
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(upiOrder.upi_id);
+                          setCopiedUpiId(true);
+                          setTimeout(() => setCopiedUpiId(false), 2000);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--border)] bg-white px-3 py-1.5 text-[11px] font-bold text-[var(--navy)] hover:border-[var(--gold)]"
+                      >
+                        <Copy size={11} />
+                        {copiedUpiId ? 'UPI ID Copied!' : 'Copy UPI ID'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(String(upiOrder.amount_inr));
+                          setCopiedAmount(true);
+                          setTimeout(() => setCopiedAmount(false), 2000);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--border)] bg-white px-3 py-1.5 text-[11px] font-bold text-[var(--navy)] hover:border-[var(--gold)]"
+                      >
+                        <Copy size={11} />
+                        {copiedAmount ? 'Amount Copied!' : `Copy Exact Amount (₹${upiOrder.amount_inr})`}
+                      </button>
+                    </div>
+                    <p className="mt-2.5 max-w-xs text-center text-[11px] text-[var(--muted)]">
+                      On mobile? Screenshot this QR and upload it from your gallery inside GPay / PhonePe / Paytm, or copy the UPI ID &amp; exact amount above.
+                    </p>
+                    <a
+                      href={upiOrder.upi_uri}
+                      className="mt-2.5 inline-flex w-full max-w-xs items-center justify-center gap-2 rounded-xl bg-[var(--navy)] px-4 py-2.5 text-xs font-extrabold text-[var(--gold)] shadow-xs transition hover:bg-[var(--navy-light)] sm:hidden"
+                    >
+                      Open UPI App to Pay ₹{upiOrder.amount_inr}
+                      <ArrowRight size={14} />
+                    </a>
+                    <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-semibold text-emerald-800">
+                      <ShieldCheck size={13} className="text-emerald-600" />
+                      Secure Payment · GPay, PhonePe, Paytm, BHIM
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleSubmitUpiPayment} className="mt-4 space-y-3">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-bold text-[var(--navy)]">
+                        Enter 12-Digit UPI Reference / UTR Number *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        minLength={12}
+                        maxLength={22}
+                        value={utrNumber}
+                        onChange={(e) => setUtrNumber(e.target.value.replace(/\s+/g, '').toUpperCase())}
+                        placeholder="e.g. 435218940123"
+                        className="w-full rounded-xl border border-[var(--border)] bg-white px-4 py-3 font-mono text-base text-[var(--charcoal)] outline-none focus:border-[var(--navy)] sm:text-sm"
+                      />
+                      <p className="mt-1 text-[11px] text-[var(--muted)]">
+                        Enter the 12-digit UTR / UPI Ref ID (not a PhonePe/Paytm T26... order ID). Confirmation email &amp; meeting link arrive within 5 minutes of verification.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[var(--gold)] px-5 py-3.5 text-sm font-extrabold text-[var(--navy)] shadow-sm transition hover:brightness-105 disabled:opacity-60"
+                      >
+                        {loading ? 'Submitting...' : 'I Have Paid — Submit for Confirmation'}
+                        <ArrowRight size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => {
+                          setUpiOrder(null);
+                          setErrorMsg(null);
+                        }}
+                        className="cursor-pointer rounded-xl border border-[var(--border)] bg-white px-4 py-3 text-xs font-bold text-[var(--muted)] hover:text-[var(--navy)]"
+                      >
+                        Back
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              ) : (
+                <form onSubmit={handleBookAndPay} className="space-y-4">
+                  {/* Compact Selected Slot Strip */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--ivory)] px-3.5 py-2.5 text-xs">
+                    <div>
+                      <span className="font-semibold text-[var(--muted)]">Focus: </span>
+                      <span className="font-bold text-[var(--navy)]">{selectedService}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsFormModalOpen(false);
+                        setMobileStep(2);
+                      }}
+                      className="cursor-pointer text-[11px] font-bold text-[var(--navy)] underline decoration-[var(--gold)] underline-offset-2"
+                    >
+                      Change Plan / Slot
+                    </button>
+                  </div>
+
+                  {errorMsg && (
+                    <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
+                      {errorMsg}
+                    </div>
+                  )}
+                  {infoMsg && (
+                    <div className="rounded-xl border border-[var(--lavender-mid)] bg-[var(--lavender)] px-3.5 py-2.5 text-xs font-semibold text-[var(--navy)]">
+                      {infoMsg}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                     <div>
                       <label className="mb-1 block text-xs font-bold text-[var(--navy)]">
                         Full Name *
@@ -1046,7 +1483,11 @@ export function SchedulePreviewSection({
                           value={fullName}
                           onChange={(e) => setFullName(e.target.value)}
                           placeholder="e.g., Aarav Sharma"
-                          className="w-full rounded-xl border border-[var(--border)] bg-white py-2.5 pl-9 pr-3.5 text-sm text-[var(--navy)] outline-none focus:border-[var(--navy)]"
+                          className={`w-full rounded-xl border bg-white py-2.5 pl-9 pr-3.5 text-base text-[var(--navy)] outline-none sm:text-sm ${
+                            fullName.trim().length >= 2
+                              ? 'border-emerald-300 focus:border-emerald-500'
+                              : 'border-[var(--border)] focus:border-[var(--navy)]'
+                          }`}
                         />
                       </div>
                     </div>
@@ -1065,7 +1506,7 @@ export function SchedulePreviewSection({
                           value={phone}
                           onChange={(e) => setPhone(e.target.value)}
                           placeholder="9876543210"
-                          className="w-full px-3 py-2.5 text-sm text-[var(--navy)] outline-none"
+                          className="w-full px-3 py-2.5 text-base text-[var(--navy)] outline-none sm:text-sm"
                         />
                       </div>
                     </div>
@@ -1081,7 +1522,7 @@ export function SchedulePreviewSection({
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@example.com"
-                      className="w-full rounded-xl border border-[var(--border)] bg-white px-3.5 py-2.5 text-sm text-[var(--navy)] outline-none focus:border-[var(--navy)]"
+                      className="w-full rounded-xl border border-[var(--border)] bg-white px-3.5 py-2.5 text-base text-[var(--navy)] outline-none focus:border-[var(--navy)] sm:text-sm"
                     />
                     <p className="mt-1 text-[11px] text-[var(--muted)]">
                       We&apos;ll send your booking receipt and 1-on-1 video call link here.
@@ -1117,7 +1558,7 @@ export function SchedulePreviewSection({
                       value={education}
                       onChange={(e) => setEducation(e.target.value)}
                       placeholder="Or type your degree / current role (e.g., B.Tech CSE 2026 / Analyst)"
-                      className="w-full rounded-xl border border-[var(--border)] bg-white px-3.5 py-2.5 text-sm text-[var(--navy)] outline-none focus:border-[var(--navy)]"
+                      className="w-full rounded-xl border border-[var(--border)] bg-white px-3.5 py-2.5 text-base text-[var(--navy)] outline-none focus:border-[var(--navy)] sm:text-sm"
                     />
                   </div>
 
@@ -1143,127 +1584,39 @@ export function SchedulePreviewSection({
                       value={careerProblem}
                       onChange={(e) => setCareerProblem(e.target.value)}
                       placeholder="Share your target job role, resume struggles, interview fears, or job switch questions..."
-                      className="w-full rounded-xl border border-[var(--border)] bg-white px-3.5 py-2.5 text-sm text-[var(--navy)] outline-none focus:border-[var(--navy)]"
+                      className="w-full rounded-xl border border-[var(--border)] bg-white px-3.5 py-2.5 text-base text-[var(--navy)] outline-none focus:border-[var(--navy)] sm:text-sm"
                     />
                   </div>
-                </div>
-              </div>
-            </div>
 
-            {/* RIGHT COLUMN: STICKY SUMMARY & CHECKOUT */}
-            <div className="lg:sticky lg:top-24 lg:col-span-5">
-              <div className="editorial-shadow overflow-hidden rounded-2xl border border-[var(--border)] bg-white">
-                <div className="bg-[var(--navy)] px-6 py-5 text-white">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[var(--gold)]">
-                      <Sparkles size={12} /> Booking Summary
-                    </span>
-                    <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold">
-                      {activePlan.durationMinutes} mins
-                    </span>
-                  </div>
-                  <div className="mt-2 flex items-baseline justify-between gap-2">
-                    <h3 className="font-display text-xl font-semibold text-white">
-                      {activePlan.name}
-                    </h3>
-                    <span className="font-mono-num text-2xl font-bold text-[var(--gold)]">
-                      ₹{activePlan.priceInr}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="space-y-5 p-6">
-                  {errorMsg && (
-                    <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
-                      {errorMsg}
-                    </div>
-                  )}
-                  {infoMsg && (
-                    <div className="rounded-xl border border-[var(--lavender-mid)] bg-[var(--lavender)] px-3.5 py-2.5 text-xs font-semibold text-[var(--navy)]">
-                      {infoMsg}
-                    </div>
-                  )}
-
-                  <div className="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--ivory)] p-4 text-xs">
-                    <div className="flex justify-between gap-3">
-                      <span className="text-[var(--muted)]">Focus Topic</span>
-                      <span className="text-right font-semibold text-[var(--navy)]">
-                        {selectedService}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <span className="text-[var(--muted)]">Date &amp; Slot</span>
-                      <span className="text-right font-bold text-[var(--navy)]">
-                        {selectedSlotObj
-                          ? `${formatDateDisplay(selectedSlotObj.slot_date)} · ${formatTime12h(
-                              selectedSlotObj.start_time
-                            )}–${formatTime12h(
-                              getSlotEndForPlan(
-                                selectedSlotObj,
-                                activePlan.id,
-                                activePlan.durationMinutes
-                              )
-                            )}`
-                          : 'No open slot for this pack'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <span className="text-[var(--muted)]">Slot Status</span>
-                      <span
-                        className={`text-right font-bold ${
-                          selectedSlotObj ? 'text-emerald-700' : 'text-amber-700'
-                        }`}
-                      >
-                        {selectedSlotObj
-                          ? 'Available · Break gap clear'
-                          : 'Choose an open slot'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <span className="text-[var(--muted)]">How You Join</span>
-                      <span className="text-right font-semibold text-[var(--navy)]">
-                        Direct link on this website
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-3 border-t border-[var(--border)] pt-2.5 text-sm">
-                      <span className="font-bold text-[var(--navy)]">Total Payable</span>
-                      <span className="font-mono-num font-extrabold text-[var(--navy)]">
-                        ₹{activePlan.priceInr}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Payment Gateway */}
-                  <div className="space-y-2">
-                    <div className="text-xs font-bold text-[var(--navy)]">Payment Method</div>
-                    <div
-                      className={`flex items-center justify-between rounded-xl border-2 px-3.5 py-2.5 ${
-                        upiConfigured
-                          ? 'border-[var(--navy)] bg-[var(--lavender)]/60'
-                          : 'border-[var(--border)] bg-white/60 opacity-60'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <QrCode size={16} className="shrink-0 text-[var(--navy)]" />
-                        <div>
-                          <div className="text-xs font-bold text-[var(--navy)]">UPI QR Code</div>
-                          <div className="text-[10px] text-[var(--muted)]">
-                            {upiConfigured
-                              ? 'GPay, PhonePe, Paytm, BHIM · Confirmed in 5 mins'
-                              : 'Not configured'}
-                          </div>
+                  {/* Payment Method Badge */}
+                  <div
+                    className={`flex items-center justify-between rounded-xl border-2 px-3.5 py-2.5 ${
+                      upiConfigured
+                        ? 'border-[var(--navy)] bg-[var(--lavender)]/50'
+                        : 'border-[var(--border)] bg-white/60 opacity-60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <QrCode size={16} className="shrink-0 text-[var(--navy)]" />
+                      <div>
+                        <div className="text-xs font-bold text-[var(--navy)]">UPI QR Code</div>
+                        <div className="text-[10px] text-[var(--muted)]">
+                          {upiConfigured
+                            ? 'GPay, PhonePe, Paytm, BHIM · Confirmed in 5 mins'
+                            : 'Not configured'}
                         </div>
                       </div>
-                      <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-[var(--navy)]">
-                        {upiConfigured ? 'Active' : 'Disabled'}
-                      </span>
                     </div>
-                    {!upiConfigured && (
-                      <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
-                        UPI ID is not configured yet in Admin CMS. You can save your enquiry below and Chanchal will reach out to confirm your slot.
-                      </div>
-                    )}
+                    <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-[var(--navy)]">
+                      {upiConfigured ? 'Active' : 'Disabled'}
+                    </span>
                   </div>
+
+                  {!upiConfigured && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+                      UPI ID is not configured yet in Admin CMS. You can save your enquiry below and Chanchal will reach out to confirm your slot.
+                    </div>
+                  )}
 
                   <label className="flex cursor-pointer items-start gap-2.5 text-xs text-[var(--muted)]">
                     <input
@@ -1290,7 +1643,7 @@ export function SchedulePreviewSection({
                       <ArrowRight size={16} />
                     </button>
 
-                    <div className="relative py-1 text-center">
+                    <div className="relative py-0.5 text-center">
                       <div className="absolute inset-x-0 top-1/2 border-t border-[var(--border)]" />
                       <span className="relative bg-white px-2.5 text-[11px] font-medium text-[var(--muted)]">
                         Not ready to pay yet?
@@ -1306,9 +1659,10 @@ export function SchedulePreviewSection({
                       Save My Enquiry Only (Book Later)
                     </button>
 
-                    <p className="text-center text-[11px] leading-relaxed text-[var(--muted)]">
-                      After payment, your private video room link opens immediately on screen and is sent by email.
-                    </p>
+                    <div className="flex items-center justify-center gap-1.5 rounded-lg bg-emerald-50 py-1.5 text-[11px] font-semibold text-emerald-800">
+                      <ShieldCheck size={13} className="text-emerald-600" />
+                      Secure Payment · Confirmed Within 5 Mins
+                    </div>
 
                     {whatsappUrl && (
                       <a
@@ -1321,13 +1675,12 @@ export function SchedulePreviewSection({
                       </a>
                     )}
                   </div>
-                </div>
-              </div>
+                </form>
+              )}
             </div>
-          </form>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </section>
   );
 }

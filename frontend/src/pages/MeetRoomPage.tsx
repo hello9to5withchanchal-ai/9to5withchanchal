@@ -13,7 +13,7 @@ import {
   Video,
   VideoOff,
 } from 'lucide-react';
-import { API_BASE, apiRequest } from '../api/client';
+import { API_BASE, apiRequest, getAdminToken, getUserToken } from '../api/client';
 
 interface RoomInfo {
   room_code: string;
@@ -47,8 +47,18 @@ const RTC_CONFIG: RTCConfiguration = {
   ],
 };
 
-function getWsUrl(roomCode: string, clientId: string, name: string, role: string): string {
-  const qs = new URLSearchParams({ client_id: clientId, name, role }).toString();
+function getWsUrl(
+  roomCode: string,
+  clientId: string,
+  name: string,
+  role: string,
+  token?: string | null
+): string {
+  const params = new URLSearchParams({ client_id: clientId, name, role });
+  if (token) {
+    params.set('token', token);
+  }
+  const qs = params.toString();
   if (API_BASE) {
     const wsBase = API_BASE.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
     return `${wsBase}/ws/meet/${encodeURIComponent(roomCode)}?${qs}`;
@@ -231,8 +241,11 @@ export function MeetRoomPage() {
     setConnectionState('connecting');
 
     const role = roomInfo.is_admin ? 'host' : 'candidate';
+    const wsToken = roomInfo.is_admin
+      ? getAdminToken() || getUserToken()
+      : getUserToken() || getAdminToken();
     const ws = new WebSocket(
-      getWsUrl(roomCode, clientIdRef.current, displayName || 'Participant', role)
+      getWsUrl(roomCode, clientIdRef.current, displayName || 'Participant', role, wsToken)
     );
     wsRef.current = ws;
 

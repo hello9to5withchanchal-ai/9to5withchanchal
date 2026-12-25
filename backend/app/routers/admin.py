@@ -6,7 +6,7 @@ from pathlib import Path
 import secrets
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from app.config import settings
@@ -24,6 +24,7 @@ from app.models import (
     SiteSettings,
     Testimonial,
     TimeSlot,
+    UserAccount,
 )
 from app.schemas import (
     BookingAdminUpdate,
@@ -314,6 +315,57 @@ async def update_candidate(
     await db.commit()
     await db.refresh(candidate)
     return candidate
+
+
+@router.delete("/candidates/{candidate_id}")
+async def delete_candidate(candidate_id: int, db: AsyncSession = Depends(get_db)):
+    candidate = (
+        await db.execute(
+            select(Candidate)
+            .options(selectinload(Candidate.bookings))
+            .where(Candidate.id == candidate_id)
+        )
+    ).scalar_one_or_none()
+    if not candidate:
+        raise HTTPException(status_code=404, detail="Candidate not found")
+
+    affected_slot_ids = {b.slot_id for b in candidate.bookings}
+
+    # Explicitly detach linked user accounts so SQLite (without FK pragma) stays consistent
+    await db.execute(
+        update(UserAccount)
+        .where(UserAccount.candidate_id == candidate_id)
+        .values(candidate_id=None)
+    )
+
+    await db.delete(candidate)
+    await db.flush()
+
+    if affected_slot_ids:
+        remaining_confirmed_slot_ids = set(
+            (
+                await db.execute(
+                    select(Booking.slot_id).where(
+                        and_(
+                            Booking.slot_id.in_(affected_slot_ids),
+                            Booking.status == "Confirmed",
+                        )
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        slots_to_free = affected_slot_ids - remaining_confirmed_slot_ids
+        if slots_to_free:
+            await db.execute(
+                update(TimeSlot)
+                .where(TimeSlot.id.in_(slots_to_free))
+                .values(is_booked=False)
+            )
+
+    await db.commit()
+    return {"deleted": True, "id": candidate_id}
 
 
 # ---------- 3. Booking & Calendar Management ----------

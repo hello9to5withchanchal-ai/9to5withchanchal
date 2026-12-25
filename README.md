@@ -1,6 +1,6 @@
 # 9to5withChanchal — Career Guidance Web App & Admin CRM
 
-Full-stack web application built with **React (Vite + TypeScript + Tailwind CSS)** and **FastAPI (Python + SQLAlchemy Async + SQLite/PostgreSQL)**.
+Full-stack web application built with **React (Vite + TypeScript + Tailwind CSS v4)** and **FastAPI (Python + SQLAlchemy Async + SQLite/PostgreSQL)**.
 
 ---
 
@@ -8,24 +8,32 @@ Full-stack web application built with **React (Vite + TypeScript + Tailwind CSS)
 
 ```text
 9to5/
-├── backend/                # FastAPI REST API, Razorpay verification, notifications, DB
+├── backend/                # FastAPI REST API, payments, WebRTC signaling, DB
 │   ├── app/
-│   │   ├── main.py         # App entrypoint & DB auto-init/seeding
+│   │   ├── main.py         # App entrypoint, prod config checks, DB init/seed, reminder loop
 │   │   ├── config.py       # Environment configuration
+│   │   ├── database.py     # Async SQLAlchemy engine & session setup
 │   │   ├── models.py       # SQLAlchemy ORM tables
 │   │   ├── schemas.py      # Pydantic v2 validation schemas
-│   │   ├── seed.py         # Initial admin, CMS defaults (from index.html), slots
-│   │   ├── routers/        # public, bookings, auth, admin
-│   │   └── services/       # razorpay_service, notification_service
-│   ├── tests/test_api.py   # Pytest API integration tests
+│   │   ├── security.py     # JWT cookie + Bearer token auth & password hashing
+│   │   ├── seed.py         # Initial admin, CMS defaults, IST slots
+│   │   ├── routers/        # public, bookings, auth, user_portal, meet, admin
+│   │   └── services/       # razorpay_service, slot_buffer, notification_service, reminder_service
+│   ├── tests/test_api.py   # Pytest API & WebSocket integration tests
+│   ├── Dockerfile          # Container image for Cloud Run / container hosting
 │   └── .env.example
-├── frontend/               # Vite + React + TypeScript + Tailwind CSS
+├── frontend/               # Vite + React + TypeScript + Tailwind CSS v4
+│   ├── public/CNAME        # Custom domain for GitHub Pages (9to5withchanchal.site)
 │   ├── src/
-│   │   ├── pages/          # PublicHomePage, AdminDashboardPage, AdminLoginPage
+│   │   ├── api/client.ts   # API helper with Cookie + Bearer token auth & CSV downloads
+│   │   ├── data/plans.ts   # Standard (₹149 / 30m) & Premium (₹249 / 60m) plans
+│   │   ├── pages/          # PublicHome, UserLogin, UserAccount, MeetRoom, Admin*
 │   │   └── components/     # public/* and admin/*
 │   └── .env.example
-├── index.html              # Original design reference
-└── text.txt                # Project requirements
+├── firebase.json           # Alternate Firebase Hosting SPA configuration
+├── cloud.txt               # Deployment notes (GitHub Pages + Render & GCP free-tier option)
+├── flow.txt                # End-to-end user & admin workflow guide
+└── text.txt                # Current project status snapshot
 ```
 
 ---
@@ -37,15 +45,17 @@ Full-stack web application built with **React (Vite + TypeScript + Tailwind CSS)
 ```bash
 cd backend
 cp .env.example .env
-# Edit .env to add Razorpay keys, Email/SMTP or Resend, and strong JWT_SECRET_KEY
+# Edit .env: set a strong JWT_SECRET_KEY, admin credentials, Email (Resend/SMTP),
+# and optional Razorpay / WhatsApp credentials.
 
 .venv/bin/uvicorn app.main:app --reload --port 8000
 ```
 
 - API docs (Swagger): `http://localhost:8000/docs`
-- Default seeded Admin credentials (change immediately after first login):
-  - **Email:** `admin@9to5withchanchal.in`
-  - **Password:** `Admin@9to5Chanchal`
+- Local seeded Admin defaults come from `backend/app/config.py` / `backend/.env`
+  (`DEFAULT_ADMIN_EMAIL` / `DEFAULT_ADMIN_PASSWORD`; in `.env.example`:
+  `admin@9to5withchanchal.in` / `adminadmin`). **Always override with a strong
+  password in production and change it after first login.**
 
 ### Frontend (React + Vite)
 
@@ -55,54 +65,88 @@ npm run dev
 ```
 
 - Public website: `http://localhost:5173/`
+- Candidate Portal: `http://localhost:5173/login` & `/account`
 - Admin Dashboard: `http://localhost:5173/admin` (redirects to `/admin/login`)
 
+### Verification
+
+```bash
+cd backend && .venv/bin/pytest -q
+cd frontend && npm run lint
+```
+
 ---
 
-## 2. PhonePe, Razorpay, Email & WhatsApp Configuration
+## 2. Payments, Email & WhatsApp Configuration
 
-1. **PhonePe PG v2 Standard Checkout (`backend/.env`):**
-   - Get your `Client ID`, `Client Secret`, and `Client Version` from the PhonePe Business Dashboard (Developer Settings) and set:
-     - `PHONEPE_CLIENT_ID=...`
-     - `PHONEPE_CLIENT_SECRET=...`
-     - `PHONEPE_CLIENT_VERSION=1`
-     - `PHONEPE_ENV=sandbox` (switch to `production` when live)
-     - `PHONEPE_WEBHOOK_USERNAME=...` & `PHONEPE_WEBHOOK_PASSWORD=...` (webhook URL: `POST /api/payments/phonepe/webhook`)
+1. **UPI QR + Admin Verification (Active Frontend Checkout):**
+   - No payment gateway keys are required in `backend/.env`.
+   - Open **Admin Dashboard → Website CMS** and configure **UPI ID** and **UPI
+     Payee Display Name**. Once saved, `GET /api/public/site` returns
+     `upi_configured: true` and UPI QR checkout activates on `/`.
+   - Users scan the amount-locked QR code (`₹149` Standard / `₹249` Premium)
+     and submit their 12–22 char UTR/reference. Admin approves/rejects/refunds
+     in **Admin Dashboard → Payments & Revenue**.
 
-2. **Razorpay Payments (`backend/.env`, Optional / Alternative Gateway):**
-   - Create an account at [Razorpay Dashboard](https://dashboard.razorpay.com/), copy your **Test** or **Live** `Key ID` and `Key Secret`, and set:
-     - `RAZORPAY_KEY_ID=...`
-     - `RAZORPAY_KEY_SECRET=...`
-     - `RAZORPAY_WEBHOOK_SECRET=...` (optional webhook endpoint: `POST /api/payments/razorpay/webhook`)
-   - Dummy payment confirmations are disabled by design; bookings confirm only after verified gateway responses.
+2. **Razorpay Payments (Optional / Alternative Backend Gateway):**
+   - Implemented in `backend/app/services/razorpay_service.py` and
+     `backend/app/routers/bookings.py` (`/api/payments/razorpay/create-order`,
+     `/verify`, `/webhook`), though the current UI uses UPI QR.
+   - To enable backend Razorpay endpoints, set `RAZORPAY_KEY_ID`,
+     `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` in `backend/.env`.
 
 3. **Email Notifications (`backend/.env`):**
-   - Option A (**Resend**, free tier): set `RESEND_API_KEY` and `EMAIL_FROM`.
-   - Option B (**SMTP** — Zoho / Brevo / Gmail App Password): set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`.
+   - Option A (**Resend**, recommended for cloud hosts): set `RESEND_API_KEY`
+     and `EMAIL_FROM`.
+   - Option B (**SMTP** — Zoho / Brevo / Gmail App Password): set `SMTP_HOST`,
+     `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`.
 
 4. **WhatsApp Notifications:**
-   - For the public **Floating WhatsApp button** and **CRM click-to-chat**, simply set Chanchal's WhatsApp number (e.g. `9198XXXXXXXX`) inside **Admin Dashboard → Website CMS**.
-   - For **automated WhatsApp API messages** on booking confirmation/rescheduling, configure Meta WhatsApp Cloud API credentials (`WHATSAPP_CLOUD_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `ADMIN_WHATSAPP_NUMBER`) in `backend/.env`.
+   - For the public **Floating WhatsApp button** and **CRM click-to-chat**, set
+     the WhatsApp number (e.g. `9198XXXXXXXX`) inside **Admin Dashboard →
+     Website CMS**.
+   - For **automated WhatsApp Cloud API messages**, configure
+     `WHATSAPP_CLOUD_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, and
+     `ADMIN_WHATSAPP_NUMBER` in `backend/.env`.
+
+5. **Unpaid Follow-Up Reminders:**
+   - `UNPAID_REMINDER_DELAY_SECONDS` controls how long after an unpaid enquiry
+     or abandoned booking the one-time reminder email is sent (default `10` for
+     testing — raise to e.g. `1800` in production).
 
 ---
 
-## 3. Admin Usage Guide
+## 3. Admin & Candidate Highlights
 
-1. **Log in at `/admin/login`** and immediately update your password under **Admin Settings**.
-2. **Website CMS:** Upload Chanchal's profile photo (`Upload Photo`), configure WhatsApp number, Instagram URL, session duration, and session fee (`₹99`), and edit services or FAQs without touching code.
-3. **Bookings & Calendar:** Use **Bulk Generate Slots** to open slots across multiple days, block unavailable slots, join live in-app video calls (`Join Meet`), copy candidate room links, or reschedule/cancel sessions.
-4. **Candidate CRM:** Search candidates, update lead statuses (`New → Contacted → Interested → Booked`), add private session notes, set follow-up reminders, or message leads on WhatsApp in one click.
-5. **Job Vacancies & Testimonials:** Publish job vacancies with Instagram Reel links & expiry dates, and approve/reject candidate reviews before they appear publicly.
-6. **Payments & Revenue:** View verified Razorpay transactions and click **Export CSV** for accounting reports.
+- **Candidate Portal (`/login`, `/account`):** Sign up/sign in (auto-links
+  existing `Candidate` records by email), view confirmed/pending meetings,
+  join live video sessions (`/meet/:roomCode`), and track payment history.
+- **Built-in Live Video Room (`/meet/:roomCode`):** WebRTC 1-on-1 call with
+  screen sharing and chat; restricted to the matching candidate or admin on
+  `Confirmed` bookings within `[start - 15m, end + 30m]` IST. Supports both
+  cookies and Bearer tokens (`Authorization: Bearer` for HTTP, `?token=` for
+  WebSocket fallback on cross-origin hosting).
+- **Admin Dashboard (`/admin`):** Overview KPIs & charts, Candidate CRM,
+  Bookings & Calendar (30-min buffer gap enforcement + reschedule emails),
+  Payments & Revenue (UPI Approve/Reject/Refund + authenticated CSV export),
+  Job Vacancies / Reels, Testimonials moderation, Website CMS, Notifications
+  logs, and Admin Settings.
 
 ---
 
-## 4. Affordable Production Deployment Guide
+## 4. Production Deployment
 
-- **Database & Media Storage (Free Tier):** Use **Supabase** (PostgreSQL) — copy its `postgresql://...` connection string into `DATABASE_URL` in `backend/.env`. *(For production containers with ephemeral disks, store uploaded photos on Supabase Storage or Cloudinary or attach a persistent volume to `/app/uploads`.)*
-- **Backend Hosting:** Deploy `backend/` to **Railway** (~$5/mo always-on, no cold starts), **Render**, or any **$4–5/mo VPS** using:
-  ```bash
-  uvicorn app.main:app --host 0.0.0.0 --port $PORT
-  ```
-  Set `ENVIRONMENT=production`, `COOKIE_SECURE=true`, `FRONTEND_URL=https://yourdomain.com`, and `ALLOWED_ORIGINS=https://yourdomain.com`.
-- **Frontend Hosting (₹0 / Free):** Build `frontend/` (`npm run build`) and deploy `frontend/dist` to **Cloudflare Pages** or **Netlify** with `VITE_API_BASE_URL=https://api.yourdomain.com`.
+- **Current Frontend Config (`frontend/package.json` + `frontend/public/CNAME`):**
+  Configured for **GitHub Pages** at `https://9to5withchanchal.site` using
+  `npm run deploy` (`gh-pages -d dist`), pointing `VITE_API_BASE_URL` at the
+  hosted backend (see `frontend/.env.example`:
+  `https://nineto5withchanchal.onrender.com`).
+- **Database:** Use **Supabase PostgreSQL** (Session Pooler IPv4 URI) in
+  `DATABASE_URL`. For ephemeral disks on Render/Cloud Run, store CMS photos on
+  Supabase Storage / Cloudinary or paste external image URLs.
+- **Backend Environment (Production):** Set `ENVIRONMENT=production`, a strong
+  random `JWT_SECRET_KEY`, `COOKIE_SECURE=true`, strong `DEFAULT_ADMIN_EMAIL`
+  (valid email for password reset) & `DEFAULT_ADMIN_PASSWORD`, `FRONTEND_URL`,
+  and `ALLOWED_ORIGINS`.
+- **Alternate Free-Tier GCP Setup:** See [cloud.txt](cloud.txt) for deploying
+  with **Cloud Run + Firebase Hosting + Supabase**.

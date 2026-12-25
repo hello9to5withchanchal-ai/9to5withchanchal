@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { MessageCircle, Search, Video, X } from 'lucide-react';
+import { MessageCircle, Search, Trash2, Video, X } from 'lucide-react';
 import { apiRequest } from '../../api/client';
 import { Booking, Candidate, Payment } from '../../types';
 
@@ -32,6 +32,7 @@ export function AdminCandidatesTab({ globalSearch }: { globalSearch: string }) {
   const [editFollowUpAt, setEditFollowUpAt] = useState('');
   const [editFollowUpDone, setEditFollowUpDone] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const effectiveQuery = search || globalSearch;
 
@@ -83,6 +84,28 @@ export function AdminCandidatesTab({ globalSearch }: { globalSearch: string }) {
       await loadCandidates();
     } finally {
       setSaving(false);
+    }
+  };
+
+  const deleteCandidate = async (candidate: Candidate) => {
+    const confirmed = window.confirm(
+      `Delete lead "${candidate.full_name}"?\n\nThis will permanently remove this candidate along with their linked enquiries, bookings, and payment records, and free any booked time slots.`
+    );
+    if (!confirmed) return;
+
+    setDeletingId(candidate.id);
+    try {
+      await apiRequest(`/api/admin/candidates/${candidate.id}`, {
+        method: 'DELETE',
+      });
+      if (selectedDetail?.candidate.id === candidate.id) {
+        setSelectedDetail(null);
+      }
+      await loadCandidates();
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Unable to delete lead.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -199,6 +222,16 @@ export function AdminCandidatesTab({ globalSearch }: { globalSearch: string }) {
                         >
                           Manage
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteCandidate(c)}
+                          disabled={deletingId === c.id}
+                          title="Delete lead"
+                          aria-label={`Delete ${c.full_name}`}
+                          className="inline-flex cursor-pointer items-center justify-center rounded-lg bg-red-50 p-1.5 text-red-600 hover:bg-red-100 disabled:opacity-60"
+                        >
+                          <Trash2 size={14} />
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -295,7 +328,7 @@ export function AdminCandidatesTab({ globalSearch }: { globalSearch: string }) {
                   />
                 </div>
 
-                <div className="flex gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={saving}
@@ -312,6 +345,15 @@ export function AdminCandidatesTab({ globalSearch }: { globalSearch: string }) {
                   >
                     <MessageCircle size={14} /> Message on WhatsApp
                   </a>
+                  <button
+                    type="button"
+                    disabled={deletingId === selectedDetail.candidate.id}
+                    onClick={() => deleteCandidate(selectedDetail.candidate)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-4 py-2.5 font-bold text-red-600 hover:bg-red-100 disabled:opacity-60 sm:ml-auto"
+                  >
+                    <Trash2 size={14} />
+                    {deletingId === selectedDetail.candidate.id ? 'Deleting...' : 'Delete Lead'}
+                  </button>
                 </div>
               </div>
 

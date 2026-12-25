@@ -1,137 +1,239 @@
 ================================================================================
-9to5withChanchal — PAYTM PAYMENT GATEWAY WORKFLOW
+9to5withChanchal — CURRENT PROJECT STATUS
 ================================================================================
-
-Overview
---------
-The application uses Paytm Payment Gateway (JS Checkout + Initiate Transaction
-API v1 + Order Status API v3 + Checksum verification) configured via
-`backend/.env`. Dummy/mock payment confirmations are disabled; a booking is only
-marked "Confirmed" after the backend verifies a valid `TXN_SUCCESS` response or
-signed Paytm callback/webhook.
+Last Updated: 24 Dec 2026
+Git HEAD: beb7205 (branch: main, in sync with origin/main; local edits pending
+commit for Meet Bearer-token auth and documentation alignment)
 
 
-1. Gateway Availability Check (Frontend Startup)
-------------------------------------------------
-- On load, the frontend fetches `GET /api/public/site`.
-- The response includes `paytm_configured` (`true` when `PAYTM_MID` and
-  `PAYTM_MERCHANT_KEY` are set in `backend/.env`).
-- In `frontend/src/components/public/SchedulePreviewSection.tsx`, checkout is
-  enabled only when `paytm_configured` is `true`.
+1. Executive Summary
+--------------------
+9to5withChanchal is a full-stack 1-on-1 career guidance platform featuring a
+public landing & booking site, candidate account portal, UPI QR payment +
+admin verification workflow, built-in WebRTC live video room, and an Admin CRM
+/ Calendar / Payments / CMS dashboard.
+
+Major update since the previous version of this document (07 Dec 2026):
+- The Paytm Payment Gateway workflow (`paytm_service.py`, `PaytmCallbackPage.tsx`,
+  `/api/payments/paytm/*`) has been completely replaced.
+- Active frontend checkout now uses **UPI QR + manual Admin UTR verification**.
+- **Razorpay** API routes remain implemented and tested in the backend as an
+  optional/alternative gateway, though not wired into the frontend checkout UI.
+- Added Candidate Account Portal (`/login`, `/account`), hardened live Meet
+  room access (`/meet/:roomCode`), IST timezone normalization, Bearer + Cookie
+  hybrid authentication, lazy-loaded frontend routes, WebP assets, and
+  GitHub Pages custom domain config (`9to5withchanchal.site`).
 
 
-2. Step 1 — Candidate Details & Pending Booking (15-Minute Slot Hold)
---------------------------------------------------------------------
-When the user fills in their details, selects a plan ("standard" = Rs. 149 /
-"premium" = Rs. 249, or `SiteSettings.session_charge_inr` fallback), picks an
-available slot, accepts the cancellation policy, and clicks Pay:
-
-- Frontend calls: `POST /api/bookings`
-- Backend (`backend/app/routers/bookings.py` -> `create_booking`):
-  1. Finds or creates the `Candidate` record (sets status to "Interested" if it
-     was "New") and creates an `Enquiry` record (`source="booking_flow"`).
-  2. Locks the selected `TimeSlot` row (`FOR UPDATE` on PostgreSQL) and
-     validates:
-       - Slot exists, is not in the past, and is available / not booked.
-       - No other Confirmed booking or active non-expired Pending hold exists
-         on that slot, and the 30-minute buffer gap around adjacent sessions
-         (`slot_buffer.py`) is respected.
-  3. Creates a `Booking` row with:
-       - `status = "Pending"`
-       - `hold_expires_at = now + 15 minutes`
-       - `meet_room_code = "9to5-<random_hex>"`
-       - `amount_inr` based on plan/settings.
+2. Tech Stack & Architecture
+----------------------------
+- Frontend: React 18, Vite 6, TypeScript 5.7, Tailwind CSS v4, lucide-react
+- Backend: FastAPI, Python 3.14 (local venv), SQLAlchemy 2 Async, Pydantic v2
+- Database: SQLite (`aiosqlite`) for local dev/tests; PostgreSQL (`asyncpg`)
+  for production (e.g., Supabase Session Pooler)
+- Real-time Video: Built-in WebRTC peer-to-peer rooms with FastAPI WebSocket
+  signaling (`/ws/meet/{room_code}`)
+- Auth: HTTP-only JWT cookies (`chanchal_admin_token`, `chanchal_user_token`)
+  plus `Authorization: Bearer` header fallback in `frontend/src/api/client.ts`
+  and `backend/app/security.py` (supports cross-origin hosting).
+- Core DB Models (`backend/app/models.py`):
+  `AdminUser`, `UserAccount`, `SiteSettings`, `ServiceItem`, `FaqItem`,
+  `Candidate`, `Enquiry`, `TimeSlot`, `Booking`, `Payment`, `JobVacancy`,
+  `Testimonial`, `NotificationLog`.
 
 
-3. Step 2 — Paytm Initiate Transaction & JS Checkout Modal
-----------------------------------------------------------
-1. Create Order (`POST /api/payments/paytm/create-order?booking_id=...`):
-   - Validates booking is not Confirmed, Cancelled, or on a booked slot.
-   - Generates a unique `order_id` (`PTM9TO5_<booking_id>_<hex>`).
-   - Builds `callbackUrl` pointing to the backend callback route:
-     `<backend_base>/api/payments/paytm/callback?booking_id=...&order_id=...&frontend_base=...`
-   - Calls `create_paytm_transaction()` (`backend/app/services/paytm_service.py`):
-       * Signs the request `body` using `paytmchecksum.generateSignature()` with
-         `PAYTM_MERCHANT_KEY`.
-       * Sends `POST <PAYTM_HOST>/theia/api/v1/initiateTransaction?mid=<MID>&orderId=<order_id>`
-         where `<PAYTM_HOST>` is `https://securestage.paytmpayments.com` (staging)
-         or `https://securegw.paytmpayments.com` (production).
-       * Receives `txnToken` from Paytm.
-   - Saves a `Payment` record (`gateway="paytm"`, `status="Pending"`).
-   - Returns `{ booking_id, order_id, txn_token, mid, amount, amount_inr, currency, checkout_js_url }`.
+3. Payment Gateways Status
+--------------------------
+A. Active Checkout — UPI QR + Admin Verification (Frontend + Backend)
+   1. `GET /api/public/site` returns `upi_configured` (`true` when
+      `SiteSettings.upi_id` is set in Admin -> Website CMS).
+   2. `POST /api/bookings` creates/links `Candidate` + `Enquiry`, locks the
+      `TimeSlot` row (`FOR UPDATE` on PostgreSQL), enforces the 30-minute
+      buffer gap (`slot_buffer.py`), and creates a `Pending` booking with a
+      15-minute slot hold and unique `meet_room_code` (`9to5-<hex>`).
+      - Guidance plans (`frontend/src/data/plans.ts`, `bookings.py`):
+        * Standard Career Pack: Rs. 149 (30 mins; syncs with `session_charge_inr`)
+        * Premium Career Mentorship: Rs. 249 (60 mins + 15-day follow-up)
+   3. `POST /api/payments/upi/create-order?booking_id=...` generates an
+      amount-locked `upi://pay?...` URI and inline SVG QR data URL
+      (`qrcode`), creating a `Payment` record (`gateway="upi_qr"`,
+      `order_id="UPI9TO5_..."`).
+   4. `POST /api/payments/upi/submit` validates the 12-22 char alphanumeric
+      UTR/reference, blocks duplicate UTRs across bookings, extends the slot
+      hold to 60 minutes, and notifies Admin (`upi_payment_submitted`).
+   5. Admin reviews credit in Admin Dashboard -> Payments & Revenue:
+      - `POST /api/admin/payments/{id}/approve`: marks Payment `Success`,
+        Booking `Confirmed`, Slot `is_booked=True`, Candidate `Booked`, and
+        sends confirmation email (and optional WhatsApp) with `/meet/...` link.
+      - `POST /api/admin/payments/{id}/reject`: marks Payment `Failed`,
+        cancels the booking, frees the slot, and emails the candidate.
+      - `POST /api/admin/payments/{id}/refund`: marks a successful payment
+        `Refunded` with an optional reason.
 
-2. Paytm CheckoutJS Modal (`SchedulePreviewSection.tsx`):
-   - Dynamically loads `checkout_js_url`:
-     `<PAYTM_HOST>/merchantpgpui/checkoutjs/merchants/<PAYTM_MID>.js`
-   - Calls `window.Paytm.CheckoutJS.init(config)` with `merchant.redirect = false`
-     and `window.Paytm.CheckoutJS.invoke()` to open the Paytm payment popup
-     (UPI, Cards, NetBanking, Paytm Wallet).
-   - If the user closes the popup (`APP_CLOSED` / `SESSION_EXPIRED`), the
-     15-minute slot hold remains active until `hold_expires_at`.
+B. Alternative Backend Gateway — Razorpay (Implemented, Not Used in UI)
+   - Endpoints available in `backend/app/routers/bookings.py`:
+     `POST /api/payments/razorpay/create-order`,
+     `POST /api/payments/razorpay/verify`,
+     `POST /api/payments/razorpay/webhook`.
+   - Service: `backend/app/services/razorpay_service.py`.
+   - `GET /api/public/site` also reports `razorpay_configured`, and backend
+     tests cover order creation, HMAC signature verification, and webhooks.
+   - `SchedulePreviewSection.tsx` currently calls only the UPI endpoints.
 
-
-4. Step 3 — Verification, Callback & Webhook Security
------------------------------------------------------
-1. Primary In-App Verification (`POST /api/payments/paytm/verify`):
-   - Triggered automatically by `handler.transactionStatus` in CheckoutJS (or
-     from `PaytmCallbackPage.tsx` after a redirect).
-   - If the `Payment` is already `"Success"`, returns `"Confirmed"` immediately.
-   - Otherwise calls `get_paytm_order_status(order_id)` (`POST /v3/order/status`
-     signed with `paytmchecksum.generateSignature()`):
-       * `TXN_SUCCESS`: calls `_confirm_booking_payment()`.
-       * `TXN_FAILURE`: marks `Payment.status = "Failed"` and saves reason.
-       * Any other state (`PENDING`): returns `"Pending"` so status can be
-         re-checked.
-
-2. Backend Callback (`POST /api/payments/paytm/callback`):
-   - Receives Paytm's form POST (or JSON) callback.
-   - Verifies `CHECKSUMHASH` via `verify_paytm_checksum()`.
-   - Updates payment/booking status (`TXN_SUCCESS` / `TXN_FAILURE`), then
-     redirects (`303 See Other`) the browser to:
-     `<frontend_base>/payment/paytm/callback?booking_id=...&order_id=...`.
-
-3. Server-to-Server Webhook (`POST /api/payments/paytm/webhook`):
-   - Verifies checksum (`head.signature` for JSON or `CHECKSUMHASH` for form).
-   - Confirms booking idempotently on `TXN_SUCCESS` or marks `Failed` on
-     `TXN_FAILURE`.
+C. Removed — Paytm
+   - All Paytm code (`paytm_service.py`, `PaytmCallbackPage.tsx`, and
+     `/api/payments/paytm/*` routes) has been removed from the repository.
+   - `paytmchecksum` is no longer in `backend/requirements.txt` (though it is
+     still installed in the local `backend/.venv`).
 
 
-5. Step 4 — Booking Confirmation & Notifications (`_confirm_booking_payment`)
------------------------------------------------------------------------------
-Located in `backend/app/routers/bookings.py`:
-1. Idempotency check: if `payment.status == "Success"`, returns the booking
-   without duplicating updates or notifications.
-2. Final concurrency & 30-minute buffer check against other Confirmed bookings
-   on the same date.
-3. Updates database atomically:
-     * `payment.status = "Success"`, saves Paytm `txnId` & `paid_at`
-     * `booking.status = "Confirmed"`, clears `hold_expires_at`
-     * `slot.is_booked = True`
-     * `candidate.status = "Booked"`, `candidate.follow_up_done = True`
-4. Sends notifications via `log_and_notify()` (`notification_service.py`):
-     * Unread in-app notification for Admin Dashboard.
-     * Confirmation email (SMTP / Resend) and optional WhatsApp message to
-       both admin and candidate with `<FRONTEND_URL>/meet/<meet_room_code>`.
+4. Implemented Pages & Modules
+------------------------------
+Public & Candidate Routes (`frontend/src/App.tsx`, non-home routes lazy-loaded):
+- `/` (`PublicHomePage.tsx`): Hero, Guidance Plans, About Chanchal
+  (`AboutChanchalSection.tsx`), Services & Audience, Schedule & UPI Booking
+  Flow (`SchedulePreviewSection.tsx`), Job Vacancies / Reels (`JobsSection.tsx`),
+  Approved Testimonials + submission form (`TestimonialsSection.tsx`), FAQs,
+  Policies & Footer, Floating WhatsApp button.
+- `/login` (`UserLoginPage.tsx`): Candidate registration & sign-in
+  (`/api/user/auth/register`, `/api/user/auth/login`, auto-links existing
+  `Candidate` records by email).
+- `/account` (`UserAccountPage.tsx`): Candidate dashboard
+  (`/api/user/dashboard`) with My Meetings (status, Join Live Session link,
+  Copy Link) and Payment History.
+- `/meet/:roomCode` (`MeetRoomPage.tsx`): Authenticated WebRTC 1-on-1 video
+  room with camera/mic preview, screen sharing, and in-room chat. Access
+  requires signed-in matching candidate or admin, `Confirmed` booking status,
+  and IST time within `[start - 15m, end + 30m]`.
+
+Admin Routes (`/admin/login`, `/admin/reset-password`, `/admin`):
+- Auth: login, logout, me, forgot-password, reset-password, change-password.
+- Tabs (`frontend/src/components/admin/`):
+  * Overview (`AdminOverviewTab.tsx`): live KPIs and revenue charts.
+  * Candidate CRM (`AdminCandidatesTab.tsx`): search, lead pipeline, notes,
+    follow-ups, 1-click WhatsApp (`wa.me`).
+  * Bookings & Calendar (`AdminCalendarTab.tsx`): single/bulk slot creation
+    with 30-min buffer enforcement, block/unblock, reschedule (with email
+    notification), cancel, Join Meet.
+  * Payments & Revenue (`AdminPaymentsTab.tsx`): status filter, UPI
+    Approve/Reject/Refund actions, authenticated CSV export via `apiDownload()`.
+  * Job Vacancies (`AdminJobsTab.tsx`): CRUD with Reel links & expiry dates.
+  * Testimonials (`AdminTestimonialsTab.tsx`): approve/reject/delete reviews.
+  * Website CMS (`AdminCmsTab.tsx`): UPI ID/payee name, WhatsApp/email/social
+    links, session fee, policies, photo uploads, services, and FAQs.
+  * Notifications & Settings (`AdminNotificationsAndSettingsTab.tsx`):
+    delivery logs, unread badge, mark-read, password update.
 
 
-6. Step 5 — Unpaid Form / Abandoned Checkout Follow-Up Reminder
----------------------------------------------------------------
-Located in `backend/app/services/reminder_service.py` (started in `main.py`):
-- Background loop polls every `UNPAID_REMINDER_POLL_SECONDS` (default: 5s).
-- Checks candidates who submitted an `Enquiry` or created a `Pending` `Booking`
-  within the last 24 hours, waited at least `UNPAID_REMINDER_DELAY_SECONDS`
-  (currently 10s for testing), and still have no Confirmed/Completed booking
-  or Success payment.
-- Sends a one-time follow-up email logged in `NotificationLog`
-  (`event_type="unpaid_booking_reminder"`).
+5. Background Services & Notifications
+--------------------------------------
+- `backend/app/services/reminder_service.py` (started in `main.py` lifespan):
+  * Cleans up expired `Pending` bookings whose 15-min hold elapsed without a
+    submitted UTR (marks booking `Cancelled` and pending payment `Failed`).
+  * Sends a one-time follow-up email (`unpaid_booking_reminder`) to unpaid
+    enquiries / abandoned bookings within the last 24 hours after
+    `UNPAID_REMINDER_DELAY_SECONDS` (skips candidates with submitted UTRs).
+- `backend/app/services/notification_service.py`:
+  * Sends email via Resend API (`RESEND_API_KEY`) or SMTP fallback, plus
+    optional Meta WhatsApp Cloud API messages.
+  * Logs delivery statuses (`sent`, `failed`, `skipped_*`) to
+    `NotificationLog` and records structured failure logs.
 
 
-7. Key Files Reference
-----------------------
-- Paytm API & Checksum Service: `backend/app/services/paytm_service.py`
-- Booking & Payment Routes: `backend/app/routers/bookings.py`
-- Slot Buffer Rules: `backend/app/services/slot_buffer.py`
-- Notifications & Unpaid Reminders: `backend/app/services/notification_service.py`, `backend/app/services/reminder_service.py`
-- Database Models & Schemas: `backend/app/models.py`, `backend/app/schemas.py`
-- Frontend Checkout UI: `frontend/src/components/public/SchedulePreviewSection.tsx`
-- Frontend Callback Page: `frontend/src/pages/PaytmCallbackPage.tsx`
+6. Recent Hardening Changes (Commit beb7205)
+--------------------------------------------
+- Production config checks in `backend/app/main.py` (`_validate_production_config`):
+  fails fast if `ENVIRONMENT=production` with default `JWT_SECRET_KEY`; warns
+  on weak `DEFAULT_ADMIN_PASSWORD`, non-email `DEFAULT_ADMIN_EMAIL`, or SMTP
+  fallback without `RESEND_API_KEY`.
+- Authorization fix: `GET /api/bookings/{booking_id}` now requires
+  `get_authenticated_actor` (401 for anonymous, 403 for other users).
+- Data protection: `POST /api/bookings` no longer overwrites an existing
+  candidate's name/education/career_problem when unauthenticated (latest
+  submission is stored in the new `Enquiry` row).
+- Timezone fix: replaced `date.today()` with `today_ist()` (`Asia/Kolkata`)
+  across `admin.py`, `bookings.py`, `public.py`, and `seed.py`.
+- Cross-origin auth support: `frontend/src/api/client.ts` attaches stored
+  Bearer tokens and clears stale tokens on 401; `AdminPaymentsTab.tsx` uses
+  `apiDownload()` instead of an unauthenticated `<a href>` for CSV export.
+- Performance: route-level code splitting with `React.lazy` + `Suspense` in
+  `App.tsx`; WebP image assets added under `frontend/src/assets/images/`.
+- Meet room cross-origin auth fix (uncommitted): `backend/app/routers/meet.py`
+  now accepts `Authorization: Bearer` headers on `GET /api/meet/{room_code}`
+  and `?token=` query params on `WS /ws/meet/{room_code}` (matching
+  `MeetRoomPage.tsx`), with a test in `backend/tests/test_api.py`.
+- Aligned `README.md` and `cloud.txt` with the active UPI QR workflow,
+  `₹149`/`₹249` plans, GitHub Pages + Render setup, and Cloud Run option.
+
+
+7. Deployment Configuration
+---------------------------
+- Frontend (current config):
+  * `frontend/package.json` sets `"homepage": "https://9to5withchanchal.site"`
+    and includes `predeploy` / `deploy` scripts using `gh-pages -d dist`.
+  * `frontend/public/CNAME` contains `9to5withchanchal.site`.
+  * `frontend/.env.example` points `VITE_API_BASE_URL` to
+    `https://nineto5withchanchal.onrender.com`.
+- Alternate deployment files still in repo:
+  * `firebase.json` (Firebase Hosting SPA rewrite & cache headers).
+  * `backend/Dockerfile` + `cloud.txt` (Cloud Run + Firebase Hosting +
+    Supabase guide; requires `--max-instances=1` and `--session-affinity`
+    for in-memory WebSocket Meet signaling).
+
+
+8. Verification Status (Checked 24 Dec 2026)
+--------------------------------------------
+- Backend tests (`cd backend && .venv/bin/pytest -q`):
+  * 10 passed, 1 warning (`StarletteDeprecationWarning` on `httpx`/TestClient).
+  * Covers health/public bundle, booking conflicts, Razorpay verification &
+    webhook, Meet room cookie + Bearer/WS `?token=` access, Rs. 149/249 plans,
+    30-min buffer gap, unpaid reminders, reschedule/CMS sync, user portal, and
+    UPI QR + admin approve/reject/cleanup + 401/403 booking status checks.
+- Frontend type check (`cd frontend && npm run lint` / `tsc -b --noEmit`):
+  * Passed with 0 errors.
+
+
+9. Known Gaps & Pending Follow-Ups
+----------------------------------
+1. Testing default for reminders:
+   - `UNPAID_REMINDER_DELAY_SECONDS` defaults to `10` seconds in
+     `backend/app/config.py` and `.env.example`; set to e.g. `1800` (30 mins)
+     in production.
+2. File upload persistence:
+   - Photos uploaded via `/api/admin/cms/upload` save to local
+     `backend/uploads/`, which is ephemeral on Render/Cloud Run restarts unless
+     using external URLs (e.g., Supabase Storage / Cloudinary) or a mounted
+     persistent volume.
+3. Repo hygiene:
+   - Miscellaneous images (`image.png`, `WhatsApp Image *.jpeg`) exist in the
+     root and `frontend/`.
+   - Local `backend/.venv` still has unused `paytmchecksum` installed.
+4. Security note on WS query token:
+   - Browser WebSocket API cannot set custom `Authorization` headers, so the
+     cross-origin fallback passes `?token=` in the URL; always serve production
+     traffic over HTTPS/`wss://`.
+
+
+10. Key Files Reference
+-----------------------
+- App Entry & Prod Checks: `backend/app/main.py`, `backend/app/config.py`
+- DB Models & Schemas: `backend/app/models.py`, `backend/app/schemas.py`
+- Auth & Security: `backend/app/security.py`, `backend/app/routers/auth.py`,
+  `backend/app/routers/user_portal.py`
+- Public, Booking & Payment Routes: `backend/app/routers/public.py`,
+  `backend/app/routers/bookings.py`
+- Admin API: `backend/app/routers/admin.py`
+- Meet Room API & WebSocket: `backend/app/routers/meet.py`
+- Services: `backend/app/services/razorpay_service.py`,
+  `backend/app/services/slot_buffer.py`,
+  `backend/app/services/notification_service.py`,
+  `backend/app/services/reminder_service.py`
+- API Tests: `backend/tests/test_api.py`
+- Frontend Routing & API Client: `frontend/src/App.tsx`,
+  `frontend/src/api/client.ts`
+- Frontend Booking & Checkout: `frontend/src/components/public/SchedulePreviewSection.tsx`,
+  `frontend/src/data/plans.ts`
+- Frontend Pages: `frontend/src/pages/PublicHomePage.tsx`,
+  `frontend/src/pages/UserLoginPage.tsx`, `frontend/src/pages/UserAccountPage.tsx`,
+  `frontend/src/pages/MeetRoomPage.tsx`, `frontend/src/pages/AdminDashboardPage.tsx`
+- Workflow & Cloud Guides: `flow.txt`, `cloud.txt`, `firebase.json`

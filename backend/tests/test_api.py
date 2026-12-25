@@ -365,6 +365,23 @@ def test_razorpay_webhook_and_meet_room(client: TestClient):
             assert chat1["text"] == "Hello Chanchal!"
             assert chat2["text"] == "Hello Chanchal!"
     client.post("/api/user/auth/logout")
+    client.post("/api/auth/logout")
+
+    # 5. Cross-origin fallback: Bearer header for GET /api/meet and ?token= for WS /ws/meet (no cookies)
+    admin_login = client.post("/api/auth/login", json={"email": "chanchal", "password": "admin"})
+    admin_token = admin_login.json()["access_token"]
+    client.cookies.clear()
+    bearer_info = client.get(
+        f"/api/meet/{room_code}",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert bearer_info.status_code == 200
+    assert bearer_info.json()["is_admin"] is True
+    with client.websocket_connect(
+        f"/ws/meet/{room_code}?client_id=hb&name=Chanchal&role=host&token={admin_token}"
+    ) as ws_bearer:
+        init_b = ws_bearer.receive_json()
+        assert init_b["type"] == "room-state"
 
 
 def test_booking_plan_packs_149_and_249(client: TestClient):
@@ -910,3 +927,82 @@ def test_upi_qr_order_submit_and_admin_approve_reject(client: TestClient):
     assert client.get(f"/api/bookings/{b1['id']}").status_code == 403
     client.post("/api/user/auth/logout")
     assert client.get(f"/api/bookings/{b1['id']}").status_code == 401
+
+
+def test_admin_delete_candidate_cascades_and_frees_slot(client: TestClient):
+    from sqlalchemy import select
+    from app.database import AsyncSessionLocal
+    from app.models import Candidate, TimeSlot, UserAccount
+
+    # Unauthenticated delete must fail
+    assert client.delete("/api/admin/candidates/999999").status_code == 401
+
+    # Create a lead, slot, confirmed booking, and linked user account
+    admin_login = client.post("/api/auth/login", json={"email": "chanchal", "password": "admin"})
+    assert admin_login.status_code == 200
+
+    assert client.delete("/api/admin/candidates/999999").status_code == 404
+
+    slot_res = client.post(
+        "/api/admin/slots",
+        json={"slot_date": (date.today() + timedelta(days=35)).isoformat(), "start_time": "11:00", "end_time": "11:30", "duration_minutes": 30},
+    )
+    assert slot_res.status_code == 201
+    slot_id = slot_res.json()["id"]
+
+    lead_email = "delete.lead@example.com"
+    book_res = client.post(
+        "/api/bookings",
+        json={
+            "slot_id": slot_id,
+            "full_name": "Delete Me Lead",
+            "phone": "9000099999",
+            "email": lead_email,
+            "education": "Graduate",
+            "career_problem": "Testing CRM lead deletion and slot release.",
+            "plan_id": "standard",
+            "service_name": "Standard Career Pack",
+        },
+    )
+    assert book_res.status_code == 201
+    candidate_id = book_res.json()["candidate_id"]
+    booking_id = book_res.json()["id"]
+
+    # Register user account linked to this candidate & mark booking confirmed/slot booked
+    reg_res = client.post(
+        "/api/user/auth/register",
+        json={
+            "full_name": "Delete Me Lead",
+            "email": lead_email,
+            "phone": "9000099999",
+            "password": "password123",
+        },
+    )
+    assert reg_res.status_code == 201
+    user_id = reg_res.json()["user"]["id"]
+
+    async def _confirm_slot():
+        from app.models import Booking
+        async with AsyncSessionLocal() as db:
+            b = (await db.execute(select(Booking).where(Booking.id == booking_id))).scalar_one()
+            s = (await db.execute(select(TimeSlot).where(TimeSlot.id == slot_id))).scalar_one()
+            b.status = "Confirmed"
+            s.is_booked = True
+            await db.commit()
+
+    asyncio.run(_confirm_slot())
+
+    # Delete lead via admin CRM endpoint
+    del_res = client.delete(f"/api/admin/candidates/{candidate_id}")
+    assert del_res.status_code == 200
+    assert del_res.json() == {"deleted": True, "id": candidate_id}
+
+    async def _verify_cleanup():
+        async with AsyncSessionLocal() as db:
+            assert (await db.execute(select(Candidate).where(Candidate.id == candidate_id))).scalar_one_or_none() is None
+            slot = (await db.execute(select(TimeSlot).where(TimeSlot.id == slot_id))).scalar_one()
+            assert slot.is_booked is False
+            user = (await db.execute(select(UserAccount).where(UserAccount.id == user_id))).scalar_one()
+            assert user.candidate_id is None
+
+    asyncio.run(_verify_cleanup())

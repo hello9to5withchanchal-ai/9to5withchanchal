@@ -73,38 +73,39 @@ manager = MeetRoomManager()
 async def _resolve_meet_actor(
     cookies: dict[str, str],
     db: AsyncSession,
+    bearer_token: str | None = None,
 ) -> tuple[str, AdminUser | UserAccount | None]:
-    admin_token = cookies.get(COOKIE_NAME)
-    if admin_token:
-        try:
-            payload = jwt.decode(
-                admin_token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM]
-            )
-            if payload.get("role") != "user":
-                admin_id = int(payload["sub"])
-                admin = (
-                    await db.execute(select(AdminUser).where(AdminUser.id == admin_id))
-                ).scalar_one_or_none()
-                if admin:
-                    return "admin", admin
-        except (jwt.PyJWTError, KeyError, ValueError):
-            pass
+    candidates = [
+        (cookies.get(COOKIE_NAME), "admin"),
+        (cookies.get(USER_COOKIE_NAME), "user"),
+    ]
+    if bearer_token:
+        candidates.append((bearer_token, "any"))
 
-    user_token = cookies.get(USER_COOKIE_NAME)
-    if user_token:
+    for token, expected_role in candidates:
+        if not token:
+            continue
         try:
             payload = jwt.decode(
-                user_token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM]
+                token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM]
             )
-            if payload.get("role") == "user":
-                user_id = int(payload["sub"])
-                user = (
-                    await db.execute(select(UserAccount).where(UserAccount.id == user_id))
-                ).scalar_one_or_none()
-                if user:
-                    return "user", user
+            token_role = payload.get("role")
+            actor_id = int(payload["sub"])
         except (jwt.PyJWTError, KeyError, ValueError):
-            pass
+            continue
+
+        if expected_role in ("admin", "any") and token_role != "user":
+            admin = (
+                await db.execute(select(AdminUser).where(AdminUser.id == actor_id))
+            ).scalar_one_or_none()
+            if admin:
+                return "admin", admin
+        if expected_role in ("user", "any") and token_role == "user":
+            user = (
+                await db.execute(select(UserAccount).where(UserAccount.id == actor_id))
+            ).scalar_one_or_none()
+            if user:
+                return "user", user
 
     return "anonymous", None
 
@@ -159,7 +160,13 @@ async def get_meet_room_info(
     if not booking:
         raise HTTPException(status_code=404, detail="Meeting room not found")
 
-    actor_type, actor = await _resolve_meet_actor(request.cookies, db)
+    auth_header = request.headers.get("Authorization", "")
+    bearer_token = (
+        auth_header.split(" ", 1)[1].strip() if auth_header.startswith("Bearer ") else None
+    )
+    actor_type, actor = await _resolve_meet_actor(
+        request.cookies, db, bearer_token=bearer_token
+    )
     if actor_type == "anonymous" or actor is None:
         raise HTTPException(
             status_code=401,
@@ -221,7 +228,10 @@ async def meet_websocket(websocket: WebSocket, room_code: str):
             await websocket.close(code=4004)
             return
 
-        actor_type, actor = await _resolve_meet_actor(websocket.cookies, db)
+        ws_token = websocket.query_params.get("token", "").strip() or None
+        actor_type, actor = await _resolve_meet_actor(
+            websocket.cookies, db, bearer_token=ws_token
+        )
         if actor_type == "anonymous" or actor is None:
             await websocket.close(code=4401)
             return

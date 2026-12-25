@@ -1,19 +1,57 @@
-Hosting 9to5withChanchal on Free GCP (Option B: Cloud Run + Firebase Hosting + Supabase)
+Deployment Guide — 9to5withChanchal
+===================================
 
+A. Current Configured Setup (GitHub Pages + Render + PostgreSQL)
+----------------------------------------------------------------
+- Frontend: GitHub Pages (`frontend/public/CNAME` -> `9to5withchanchal.site`)
+  * `frontend/package.json` sets `"homepage": "https://9to5withchanchal.site"`
+  * Deploy command (from `frontend/`):
+      VITE_API_BASE_URL=https://nineto5withchanchal.onrender.com npm run deploy
+    (`predeploy` builds `dist/`; `deploy` copies `index.html` to `404.html`
+    for SPA routing and publishes via `gh-pages -d dist`.)
+- Backend: Render (`https://nineto5withchanchal.onrender.com`)
+  * Required production env vars:
+      ENVIRONMENT=production
+      DATABASE_URL=postgresql+asyncpg://postgres.YOUR_PROJECT:YOUR_URL_ENCODED_PASSWORD@aws-0-REGION.pooler.supabase.com:5432/postgres
+      JWT_SECRET_KEY=<long-random-64-char-secret>
+      COOKIE_SECURE=true
+      DEFAULT_ADMIN_EMAIL=<real-admin-email>
+      DEFAULT_ADMIN_PASSWORD=<strong-admin-password>
+      FRONTEND_URL=https://9to5withchanchal.site
+      ALLOWED_ORIGINS=https://9to5withchanchal.site,https://www.9to5withchanchal.site
+      RESEND_API_KEY=<resend_api_key>          # Recommended over SMTP on cloud hosts
+      EMAIL_FROM=9to5withChanchal <onboarding@resend.dev>
+      UNPAID_REMINDER_DELAY_SECONDS=1800       # Raise from 10s testing default
+  * Optional payment gateway / WhatsApp env vars:
+      RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET / RAZORPAY_WEBHOOK_SECRET
+      WHATSAPP_CLOUD_TOKEN / WHATSAPP_PHONE_NUMBER_ID / ADMIN_WHATSAPP_NUMBER
+- Payments:
+  * Active checkout is **UPI QR + Admin Verification** — configure `UPI ID`
+    and `UPI Payee Display Name` in Admin Dashboard -> Website CMS (no
+    gateway env vars needed).
+  * Cross-origin auth uses both HTTP-only cookies (`SameSite=None; Secure`
+    when `COOKIE_SECURE=true`) and `Authorization: Bearer` headers (plus
+    `?token=` on `/ws/meet/{room_code}` over `wss://`).
+
+
+B. Alternate Free-Tier GCP Setup (Cloud Run + Firebase Hosting + Supabase)
+--------------------------------------------------------------------------
 1. Architecture (Always Free Quotas)
 - Frontend: Firebase Hosting (Spark Free plan, auto SSL + custom domain CDN) -> `firebase.json`
 - Backend: Cloud Run (Always Free in Tier 1 region e.g. `us-central1`) -> `backend/Dockerfile`
 - Database: Supabase PostgreSQL (Free Tier, use the Session Pooler IPv4 URI)
 
 2. Important Notes for Cloud Run + Supabase
-- Use `--max-instances=1` and `--session-affinity` on Cloud Run so WebRTC `/ws/meet/:roomCode`
-  participants stay on the same instance.
-- Cloud Run containers have an ephemeral filesystem, so images uploaded via Admin CMS
-  (`/api/admin/cms/upload`) are cleared on container restarts unless you paste an external
-  image URL (e.g. Supabase Storage public URL).
-- In Supabase Dashboard -> Connect -> Session Pooler, copy the IPv4 pooler URI and URL-encode
-  special characters in your password (e.g. `@` -> `%40`).
-- Cross-origin auth cookies automatically use `SameSite=None; Secure` when `COOKIE_SECURE=true`.
+- Use `--max-instances=1` and `--session-affinity` on Cloud Run so WebRTC
+  `/ws/meet/:roomCode` participants stay on the same instance (signaling state
+  is held in memory).
+- Cloud Run (and Render free) containers have an ephemeral filesystem, so
+  images uploaded via Admin CMS (`/api/admin/cms/upload`) are cleared on
+  restarts unless you use an external URL (e.g. Supabase Storage public URL).
+- In Supabase Dashboard -> Connect -> Session Pooler, copy the IPv4 pooler
+  URI and URL-encode special characters in your password (e.g. `@` -> `%40`).
+- Cross-origin auth cookies automatically use `SameSite=None; Secure` when
+  `COOKIE_SECURE=true`, and Bearer token fallback handles blocked cookies.
 
 3. Backend Deploy (Google Cloud Run)
 1) Install gcloud CLI and authenticate:
@@ -32,17 +70,13 @@ Hosting 9to5withChanchal on Free GCP (Option B: Cloud Run + Firebase Hosting + S
      --cpu-throttling \
      --memory 512Mi \
      --timeout 3600 \
-     --set-env-vars "ENVIRONMENT=production,COOKIE_SECURE=true,FRONTEND_URL=https://YOUR_DOMAIN_OR_WEB_APP,ALLOWED_ORIGINS=https://YOUR_DOMAIN_OR_WEB_APP,https://YOUR_FIREBASE_PROJECT.web.app"
+     --set-env-vars "ENVIRONMENT=production,COOKIE_SECURE=true,UNPAID_REMINDER_DELAY_SECONDS=1800,FRONTEND_URL=https://YOUR_DOMAIN_OR_WEB_APP,ALLOWED_ORIGINS=https://YOUR_DOMAIN_OR_WEB_APP,https://YOUR_FIREBASE_PROJECT.web.app"
 
-3) Set your secret env vars in Cloud Run (Cloud Run -> Edit & Deploy New Revision -> Variables & Secrets):
-   - DATABASE_URL=postgresql+asyncpg://postgres.YOUR_PROJECT:YOUR_URL_ENCODED_PASSWORD@aws-0-REGION.pooler.supabase.com:5432/postgres
-   - JWT_SECRET_KEY=<long-random-64-char-secret>
-   - DEFAULT_ADMIN_EMAIL=chanchal
-   - DEFAULT_ADMIN_PASSWORD=<strong-admin-password>
-   - RAZORPAY_KEY_ID=<rzp_test_or_rzp_live>
-   - RAZORPAY_KEY_SECRET=<razorpay_secret>
-   - RAZORPAY_WEBHOOK_SECRET=<razorpay_webhook_secret>
-   - SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASSWORD (or RESEND_API_KEY)
+3) Set secret env vars in Cloud Run (Variables & Secrets):
+   - DATABASE_URL, JWT_SECRET_KEY, DEFAULT_ADMIN_EMAIL, DEFAULT_ADMIN_PASSWORD
+   - RESEND_API_KEY / EMAIL_FROM (or SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASSWORD)
+   - Optional (only if switching UI away from UPI QR): RAZORPAY_KEY_ID,
+     RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET
 
    Copy the deployed Cloud Run URL (e.g. `https://nine-to-five-api-xxxx-uc.a.run.app`).
 
@@ -60,10 +94,13 @@ Hosting 9to5withChanchal on Free GCP (Option B: Cloud Run + Firebase Hosting + S
 3) Deploy to Firebase Hosting:
    firebase deploy --only hosting
 
-5. Connect Your Custom Domain & Razorpay
+5. Connect Your Custom Domain (and Optional Razorpay Webhook)
 1) In Firebase Console -> Hosting -> Add custom domain:
-   Follow the DNS TXT/A record instructions at your domain registrar. Firebase provisions SSL automatically.
-2) Update Cloud Run `FRONTEND_URL` and `ALLOWED_ORIGINS` to include `https://yourdomain.com` and `https://www.yourdomain.com`.
-3) In Razorpay Dashboard -> Webhooks, set webhook URL to:
+   Follow the DNS TXT/A record instructions at your domain registrar. Firebase
+   provisions SSL automatically.
+2) Update Cloud Run `FRONTEND_URL` and `ALLOWED_ORIGINS` to include
+   `https://yourdomain.com` and `https://www.yourdomain.com`.
+3) Configure your UPI ID in Admin Dashboard -> Website CMS for active UPI QR
+   payments. (If enabling optional Razorpay backend webhooks later, point
    `https://nine-to-five-api-xxxx-uc.a.run.app/api/payments/razorpay/webhook`
-   with events `payment.captured` and `payment.failed`.
+   at events `payment.captured` and `payment.failed`.)

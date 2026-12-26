@@ -1,6 +1,7 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
 import { Plus, Trash2, Upload } from 'lucide-react';
 import { apiRequest, resolveAssetUrl } from '../../api/client';
+import { DEFAULT_CHANCHAL_PORTRAIT } from '../../data/plans';
 import { FaqItem, ServiceItem, SiteSettings } from '../../types';
 
 interface CmsResponse {
@@ -179,15 +180,15 @@ export function AdminCmsTab() {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div className="flex items-center gap-4 rounded-xl bg-[var(--cream)] p-4">
             <div className="h-16 w-16 shrink-0 overflow-hidden rounded-2xl bg-[var(--lavender)]">
-              {settings.profile_photo_url ? (
-                <img
-                  src={resolveAssetUrl(settings.profile_photo_url)}
-                  alt="Chanchal"
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <div className="grid h-full w-full place-items-center text-2xl">👩🏻‍💼</div>
-              )}
+              <img
+                src={
+                  settings.profile_photo_url
+                    ? resolveAssetUrl(settings.profile_photo_url)
+                    : DEFAULT_CHANCHAL_PORTRAIT
+                }
+                alt="Chanchal"
+                className="h-full w-full object-cover object-top"
+              />
             </div>
             <div>
               <div className="font-bold text-[var(--purple)]">Chanchal&apos;s Profile Photo</div>

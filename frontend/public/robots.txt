@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /account
+Disallow: /login
+Disallow: /meet/
+Disallow: /api/
+
+Sitemap: https://9to5withchanchal.site/sitemap.xml

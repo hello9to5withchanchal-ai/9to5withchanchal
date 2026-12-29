@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import secrets
+from zoneinfo import ZoneInfo
 import bcrypt
 import jwt
 from fastapi import Cookie, Depends, HTTPException, Request, Response, status
@@ -12,6 +13,35 @@ from app.models import AdminUser, UserAccount
 
 COOKIE_NAME = "chanchal_admin_token"
 USER_COOKIE_NAME = "chanchal_user_token"
+IST_TZ = ZoneInfo("Asia/Kolkata")
+
+
+def _as_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def get_user_effective_status(user: UserAccount, *, now: datetime | None = None) -> str:
+    if user.is_blocked:
+        return "Blocked"
+    current = now or datetime.now(timezone.utc)
+    susp_until = _as_utc(user.suspended_until)
+    if susp_until and susp_until > current:
+        return "Suspended"
+    return "Active"
+
+
+def get_user_restriction_error(user: UserAccount, *, now: datetime | None = None) -> str | None:
+    reason_suffix = f" Reason: {user.restriction_reason.strip()}" if (user.restriction_reason or "").strip() else ""
+    if user.is_blocked:
+        return f"Your account has been blocked by the administrator.{reason_suffix}"
+    current = now or datetime.now(timezone.utc)
+    susp_until = _as_utc(user.suspended_until)
+    if susp_until and susp_until > current:
+        until_ist = susp_until.astimezone(IST_TZ).strftime("%d %b %Y, %I:%M %p IST")
+        return f"Your account is temporarily suspended until {until_ist}.{reason_suffix}"
+    return None
 
 
 def hash_password(password: str) -> str:
@@ -188,6 +218,12 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account not found",
         )
+    restriction_error = get_user_restriction_error(user)
+    if restriction_error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=restriction_error,
+        )
     return user
 
 
@@ -219,6 +255,12 @@ async def get_authenticated_actor(
                 await db.execute(select(UserAccount).where(UserAccount.id == actor_id))
             ).scalar_one_or_none()
             if user:
+                restriction_error = get_user_restriction_error(user)
+                if restriction_error:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=restriction_error,
+                    )
                 return "user", user
         else:
             admin = (

@@ -34,6 +34,10 @@ class UserAccount(Base):
     full_name: Mapped[str] = mapped_column(String(150), nullable=False)
     phone: Mapped[str] = mapped_column(String(30), default="")
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    auth_provider: Mapped[str] = mapped_column(String(20), default="email")  # email, google
+    is_blocked: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    suspended_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    restriction_reason: Mapped[str] = mapped_column(Text, default="")
     candidate_id: Mapped[int | None] = mapped_column(
         ForeignKey("candidates.id", ondelete="SET NULL"), nullable=True
     )

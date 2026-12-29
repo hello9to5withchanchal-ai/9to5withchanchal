@@ -13,6 +13,7 @@ import {
   MessageSquareQuote,
   Search,
   Settings,
+  UserCog,
   Users,
   X,
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import brandLogoImg from '../assets/images/brand_logo.webp';
 import { AnalyticsData, NotificationItem } from '../types';
 import { AdminOverviewTab } from '../components/admin/AdminOverviewTab';
 import { AdminCandidatesTab } from '../components/admin/AdminCandidatesTab';
+import { AdminUsersTab } from '../components/admin/AdminUsersTab';
 import { AdminCalendarTab } from '../components/admin/AdminCalendarTab';
 import { AdminPaymentsTab } from '../components/admin/AdminPaymentsTab';
 import { AdminJobsTab } from '../components/admin/AdminJobsTab';
@@ -40,6 +42,7 @@ interface AdminUser {
 const NAV_ITEMS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'candidates', label: 'Candidate CRM', icon: Users },
+  { id: 'users', label: 'User Accounts', icon: UserCog },
   { id: 'bookings', label: 'Bookings & Calendar', icon: CalendarDays },
   { id: 'payments', label: 'Payments & Revenue', icon: CreditCard },
   { id: 'jobs', label: 'Job Vacancies', icon: Briefcase },
@@ -273,6 +276,7 @@ export function AdminDashboardPage() {
             <AdminOverviewTab analytics={analytics} onNavigateTab={setActiveTab} />
           )}
           {activeTab === 'candidates' && <AdminCandidatesTab globalSearch={globalSearch} />}
+          {activeTab === 'users' && <AdminUsersTab />}
           {activeTab === 'bookings' && <AdminCalendarTab />}
           {activeTab === 'payments' && <AdminPaymentsTab />}
           {activeTab === 'jobs' && <AdminJobsTab />}

@@ -203,7 +203,25 @@ export interface UserAccount {
   email: string;
   full_name: string;
   phone: string;
+  auth_provider?: 'email' | 'google' | string;
   candidate_id: number | null;
+  created_at: string;
+}
+
+export interface AdminUserAccount {
+  id: number;
+  email: string;
+  full_name: string;
+  phone: string;
+  auth_provider: 'email' | 'google' | string;
+  candidate_id: number | null;
+  is_blocked: boolean;
+  suspended_until: string | null;
+  restriction_reason: string;
+  effective_status: 'Active' | 'Suspended' | 'Blocked';
+  bookings_count: number;
+  payments_count: number;
+  total_paid_inr: number;
   created_at: string;
 }
 

@@ -21,6 +21,7 @@ from app.security import (
     clear_user_auth_cookie,
     create_user_access_token,
     get_current_user,
+    get_user_restriction_error,
     hash_password,
     set_user_auth_cookie,
     verify_password,
@@ -101,6 +102,13 @@ async def login_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
+        )
+
+    restriction_error = get_user_restriction_error(user)
+    if restriction_error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=restriction_error,
         )
 
     token = create_user_access_token(user.id, user.email)
@@ -200,18 +208,28 @@ async def google_sign_in(
             full_name=display_name,
             phone=candidate.phone or "",
             password_hash=hash_password(secrets.token_urlsafe(32)),
+            auth_provider="google",
             candidate_id=candidate.id,
         )
         db.add(user)
         await db.commit()
         await db.refresh(user)
     else:
+        restriction_error = get_user_restriction_error(user)
+        if restriction_error:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=restriction_error,
+            )
         updated = False
         if not user.candidate_id:
             user.candidate_id = candidate.id
             updated = True
         if not user.full_name and display_name:
             user.full_name = display_name
+            updated = True
+        if user.auth_provider != "google":
+            user.auth_provider = "google"
             updated = True
         if updated:
             await db.commit()

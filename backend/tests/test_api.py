@@ -1263,3 +1263,132 @@ def test_google_signin_and_auth_enforcement(client: TestClient):
     )
     assert enq_res.status_code == 201
     assert enq_res.json()["candidate_id"] == g_data["user"]["candidate_id"]
+
+
+def test_admin_users_list_suspend_block_and_restore(client: TestClient):
+    import time
+
+    # Unauthenticated access to admin users endpoints must be rejected
+    client.post("/api/auth/logout")
+    client.post("/api/user/auth/logout")
+    assert client.get("/api/admin/users").status_code == 401
+    assert client.patch("/api/admin/users/1/access", json={"action": "block"}).status_code == 401
+
+    # Register a fresh user to test suspension/blocking
+    target_headers, target_user = _user_headers(
+        client, "restrict.me@example.com", "Restrict Target", "9800000001", "pass1234", use_cookie=False
+    )
+    target_id = target_user["id"]
+
+    # Admin logs in & sees users list + counts
+    assert client.post("/api/auth/login", json={"email": "chanchal", "password": "admin"}).status_code == 200
+    list_res = client.get("/api/admin/users?q=restrict.me")
+    assert list_res.status_code == 200
+    data = list_res.json()
+    assert data["counts"]["total"] >= 1
+    assert len(data["users"]) == 1
+    assert data["users"][0]["effective_status"] == "Active"
+
+    # Past suspension date must be rejected (422)
+    past_res = client.patch(
+        f"/api/admin/users/{target_id}/access",
+        json={
+            "action": "suspend",
+            "suspended_until": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
+        },
+    )
+    assert past_res.status_code == 422
+
+    # Temporarily suspend for 24 hours with reason
+    susp_res = client.patch(
+        f"/api/admin/users/{target_id}/access",
+        json={"action": "suspend", "duration_hours": 24, "reason": "Spam UTR submissions"},
+    )
+    assert susp_res.status_code == 200
+    assert susp_res.json()["effective_status"] == "Suspended"
+    assert susp_res.json()["restriction_reason"] == "Spam UTR submissions"
+
+    # Filter by suspended includes this user
+    susp_list = client.get("/api/admin/users?status=suspended").json()
+    assert any(u["id"] == target_id for u in susp_list["users"])
+
+    # Suspended user cannot call /me, login, or submit enquiry (403 with reason)
+    me_res = client.get("/api/user/auth/me", headers=target_headers)
+    assert me_res.status_code == 403
+    assert "suspended" in me_res.json()["detail"].lower()
+    assert "Spam UTR submissions" in me_res.json()["detail"]
+
+    login_blocked = client.post(
+        "/api/user/auth/login",
+        json={"email": "restrict.me@example.com", "password": "pass1234"},
+    )
+    assert login_blocked.status_code == 403
+
+    enq_blocked = client.post(
+        "/api/public/enquiries",
+        headers=target_headers,
+        json={
+            "full_name": "Restrict Target",
+            "phone": "9800000001",
+            "email": "restrict.me@example.com",
+            "education": "Graduate",
+            "career_problem": "Trying to submit while suspended.",
+        },
+    )
+    assert enq_blocked.status_code == 403
+
+    # Block permanently -> Google Sign-In for the same email is also blocked (403)
+    block_res = client.patch(
+        f"/api/admin/users/{target_id}/access",
+        json={"action": "block", "reason": "Repeated policy violation"},
+    )
+    assert block_res.status_code == 200
+    assert block_res.json()["effective_status"] == "Blocked"
+    assert block_res.json()["is_blocked"] is True
+
+    class _FakeResp:
+        status_code = 200
+
+        def json(self) -> dict:
+            return {
+                "aud": "test-google-client-id.apps.googleusercontent.com",
+                "iss": "https://accounts.google.com",
+                "email": "restrict.me@example.com",
+                "email_verified": "true",
+                "name": "Restrict Target",
+                "exp": str(int(time.time()) + 3600),
+            }
+
+    with patch("app.routers.user_portal.httpx.AsyncClient.get", new=AsyncMock(return_value=_FakeResp())):
+        google_blocked = client.post("/api/user/auth/google", json={"credential": "g" * 40})
+        assert google_blocked.status_code == 403
+        assert "blocked" in google_blocked.json()["detail"].lower()
+
+    # Restore -> user regains full access
+    restore_res = client.patch(
+        f"/api/admin/users/{target_id}/access",
+        json={"action": "activate"},
+    )
+    assert restore_res.status_code == 200
+    assert restore_res.json()["effective_status"] == "Active"
+    assert restore_res.json()["is_blocked"] is False
+    assert restore_res.json()["suspended_until"] is None
+
+    assert client.get("/api/user/auth/me", headers=target_headers).status_code == 200
+
+    # Natural expiry of suspension restores access automatically
+    from sqlalchemy import update
+    from app.database import AsyncSessionLocal
+    from app.models import UserAccount
+
+    async def _expire_suspension():
+        async with AsyncSessionLocal() as db:
+            await db.execute(
+                update(UserAccount)
+                .where(UserAccount.id == target_id)
+                .values(suspended_until=datetime.now(timezone.utc) - timedelta(minutes=5))
+            )
+            await db.commit()
+
+    asyncio.run(_expire_suspension())
+    assert client.get("/api/user/auth/me", headers=target_headers).status_code == 200

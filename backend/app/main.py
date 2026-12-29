@@ -68,6 +68,24 @@ async def _ensure_meet_columns_and_codes() -> None:
                         "ALTER TABLE site_settings ADD COLUMN upi_payee_name VARCHAR(120) DEFAULT '9to5withChanchal'"
                     )
                 )
+            user_cols = (await conn.execute(text("PRAGMA table_info(user_accounts)"))).fetchall()
+            user_col_names = {row[1] for row in user_cols}
+            if "auth_provider" not in user_col_names:
+                await conn.execute(
+                    text("ALTER TABLE user_accounts ADD COLUMN auth_provider VARCHAR(20) DEFAULT 'email'")
+                )
+            if "is_blocked" not in user_col_names:
+                await conn.execute(
+                    text("ALTER TABLE user_accounts ADD COLUMN is_blocked BOOLEAN DEFAULT 0")
+                )
+            if "suspended_until" not in user_col_names:
+                await conn.execute(
+                    text("ALTER TABLE user_accounts ADD COLUMN suspended_until DATETIME NULL")
+                )
+            if "restriction_reason" not in user_col_names:
+                await conn.execute(
+                    text("ALTER TABLE user_accounts ADD COLUMN restriction_reason TEXT DEFAULT ''")
+                )
         else:
             await conn.execute(
                 text(
@@ -80,6 +98,26 @@ async def _ensure_meet_columns_and_codes() -> None:
             await conn.execute(
                 text(
                     "ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS upi_payee_name VARCHAR(120) DEFAULT '9to5withChanchal'"
+                )
+            )
+            await conn.execute(
+                text(
+                    "ALTER TABLE user_accounts ADD COLUMN IF NOT EXISTS auth_provider VARCHAR(20) DEFAULT 'email'"
+                )
+            )
+            await conn.execute(
+                text(
+                    "ALTER TABLE user_accounts ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN DEFAULT FALSE"
+                )
+            )
+            await conn.execute(
+                text(
+                    "ALTER TABLE user_accounts ADD COLUMN IF NOT EXISTS suspended_until TIMESTAMPTZ NULL"
+                )
+            )
+            await conn.execute(
+                text(
+                    "ALTER TABLE user_accounts ADD COLUMN IF NOT EXISTS restriction_reason TEXT DEFAULT ''"
                 )
             )
 

@@ -131,6 +131,11 @@ Admin Routes (`/admin/login`, `/admin/reset-password`, `/admin`):
   * Overview (`AdminOverviewTab.tsx`): live KPIs and revenue charts.
   * Candidate CRM (`AdminCandidatesTab.tsx`): search, lead pipeline, notes,
     follow-ups, 1-click WhatsApp (`wa.me`).
+  * User Accounts (`AdminUsersTab.tsx`): lists registered & Google Sign-In
+    accounts (`GET /api/admin/users`) with search, status filters, booking/payment
+    totals, **Suspend** (presets or custom date/time + reason), **Block**, and
+    **Restore** (`PATCH /api/admin/users/{id}/access`). Enforced across login,
+    Google Sign-In, `/me`, enquiries, bookings, payments, and Meet rooms.
   * Bookings & Calendar (`AdminCalendarTab.tsx`): single/bulk slot creation
     with 30-min buffer enforcement, block/unblock, reschedule (with email
     notification), cancel, Join Meet.
@@ -426,10 +431,12 @@ Step 6 — 30-Day Program Delivery (Off-Site / Cohort)
 10. Verification Status (Last Checked: 29 Dec 2026)
 ---------------------------------------------------
 - Backend tests (`cd backend && .venv/bin/pytest -q`):
-  * 12 passed, 1 warning (`StarletteDeprecationWarning` on `httpx`/TestClient).
+  * 13 passed, 2 warnings (`StarletteDeprecationWarning` on `httpx`/TestClient
+    and `HTTP_422_UNPROCESSABLE_ENTITY`).
   * Covers health/public bundle, mandatory sign-in (`401` anonymous, `403`
     cross-user) across enquiries/bookings/payments, Google Sign-In ID token
     verification (`aud`, `email_verified`, valid flow + spoofed-email binding),
+    Admin Users list/suspend/block/restore (incl. Google login & expiry),
     booking conflicts, Razorpay verification & webhook, Meet room cookie +
     Bearer/WS `?token=` access, Rs. 149/249 plans, 30-min buffer gap, unpaid
     reminders, reschedule/CMS sync, user portal, CRM delete cascade, and UPI QR

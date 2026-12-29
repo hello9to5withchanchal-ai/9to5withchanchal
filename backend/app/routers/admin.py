@@ -27,6 +27,7 @@ from app.models import (
     UserAccount,
 )
 from app.schemas import (
+    AdminUserAccountOut,
     BookingAdminUpdate,
     BookingOut,
     BulkSlotsCreate,
@@ -48,8 +49,9 @@ from app.schemas import (
     TestimonialStatusUpdate,
     TimeSlotCreate,
     TimeSlotOut,
+    UserAccessUpdate,
 )
-from app.security import get_current_admin
+from app.security import get_current_admin, get_user_effective_status
 from app.services.notification_service import log_and_notify
 from app.routers.bookings import _confirm_booking_payment
 from app.services.slot_buffer import (
@@ -1063,3 +1065,188 @@ async def mark_notifications_read(db: AsyncSession = Depends(get_db)):
         item.delivery_status = "read"
     await db.commit()
     return {"marked": len(items)}
+
+
+# ---------- 9. User Accounts (List, Suspend, Block, Unblock) ----------
+def _serialize_admin_user(
+    user: UserAccount,
+    *,
+    now: datetime,
+    bookings_by_cid: dict[int, int],
+    payments_by_cid: dict[int, int],
+    paid_total_by_cid: dict[int, int],
+) -> AdminUserAccountOut:
+    cid = user.candidate_id
+    eff_status = get_user_effective_status(user, now=now)
+    susp_until = (
+        user.suspended_until
+        if user.suspended_until is None or user.suspended_until.tzinfo is not None
+        else user.suspended_until.replace(tzinfo=timezone.utc)
+    )
+    return AdminUserAccountOut(
+        id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        phone=user.phone or "",
+        auth_provider=user.auth_provider or "email",
+        candidate_id=cid,
+        is_blocked=bool(user.is_blocked),
+        suspended_until=susp_until,
+        restriction_reason=user.restriction_reason or "",
+        effective_status=eff_status,  # type: ignore[arg-type]
+        bookings_count=bookings_by_cid.get(cid, 0) if cid else 0,
+        payments_count=payments_by_cid.get(cid, 0) if cid else 0,
+        total_paid_inr=paid_total_by_cid.get(cid, 0) if cid else 0,
+        created_at=user.created_at,
+    )
+
+
+@router.get("/users")
+async def list_user_accounts(
+    q: str = Query(default="", max_length=120),
+    status_filter: str = Query(default="", alias="status"),
+    db: AsyncSession = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    stmt = select(UserAccount).order_by(UserAccount.created_at.desc())
+    clean_q = q.strip().lower()
+    if clean_q:
+        pattern = f"%{clean_q}%"
+        stmt = stmt.where(
+            or_(
+                func.lower(UserAccount.full_name).like(pattern),
+                func.lower(UserAccount.email).like(pattern),
+                func.lower(UserAccount.phone).like(pattern),
+            )
+        )
+    users = (await db.execute(stmt)).scalars().all()
+
+    all_users = (await db.execute(select(UserAccount))).scalars().all()
+    counts = {"total": len(all_users), "active": 0, "suspended": 0, "blocked": 0}
+    for u in all_users:
+        st = get_user_effective_status(u, now=now).lower()
+        if st in counts:
+            counts[st] += 1
+
+    cids = [u.candidate_id for u in users if u.candidate_id]
+    bookings_by_cid: dict[int, int] = defaultdict(int)
+    payments_by_cid: dict[int, int] = defaultdict(int)
+    paid_total_by_cid: dict[int, int] = defaultdict(int)
+
+    if cids:
+        booking_counts = (
+            await db.execute(
+                select(Booking.candidate_id, func.count(Booking.id))
+                .where(Booking.candidate_id.in_(cids))
+                .group_by(Booking.candidate_id)
+            )
+        ).all()
+        for cid, cnt in booking_counts:
+            bookings_by_cid[cid] = int(cnt)
+
+        payment_rows = (
+            await db.execute(
+                select(Payment.candidate_id, Payment.status, Payment.amount_inr).where(
+                    Payment.candidate_id.in_(cids)
+                )
+            )
+        ).all()
+        for cid, p_status, amt in payment_rows:
+            payments_by_cid[cid] += 1
+            if p_status == "Success":
+                paid_total_by_cid[cid] += int(amt or 0)
+
+    filter_key = status_filter.strip().lower()
+    result: list[AdminUserAccountOut] = []
+    for u in users:
+        item = _serialize_admin_user(
+            u,
+            now=now,
+            bookings_by_cid=bookings_by_cid,
+            payments_by_cid=payments_by_cid,
+            paid_total_by_cid=paid_total_by_cid,
+        )
+        if filter_key and filter_key != "all" and item.effective_status.lower() != filter_key:
+            continue
+        result.append(item)
+
+    return {"counts": counts, "users": result}
+
+
+@router.patch("/users/{user_id}/access", response_model=AdminUserAccountOut)
+async def update_user_access(
+    user_id: int,
+    payload: UserAccessUpdate,
+    db: AsyncSession = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    user = (
+        await db.execute(select(UserAccount).where(UserAccount.id == user_id))
+    ).scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404, detail="User account not found")
+
+    clean_reason = payload.reason.strip()
+    if payload.action == "activate":
+        user.is_blocked = False
+        user.suspended_until = None
+        user.restriction_reason = ""
+    elif payload.action == "block":
+        user.is_blocked = True
+        user.suspended_until = None
+        user.restriction_reason = clean_reason
+    elif payload.action == "suspend":
+        if payload.suspended_until is not None:
+            until = (
+                payload.suspended_until
+                if payload.suspended_until.tzinfo is not None
+                else payload.suspended_until.replace(tzinfo=timezone.utc)
+            )
+            until = until.astimezone(timezone.utc)
+        elif payload.duration_hours is not None:
+            until = now + timedelta(hours=payload.duration_hours)
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Please provide duration_hours or suspended_until to suspend a user.",
+            )
+        if until <= now:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Suspension end time must be in the future.",
+            )
+        user.is_blocked = False
+        user.suspended_until = until
+        user.restriction_reason = clean_reason
+
+    await db.commit()
+    await db.refresh(user)
+
+    bookings_by_cid: dict[int, int] = defaultdict(int)
+    payments_by_cid: dict[int, int] = defaultdict(int)
+    paid_total_by_cid: dict[int, int] = defaultdict(int)
+    if user.candidate_id:
+        bookings_by_cid[user.candidate_id] = (
+            await db.execute(
+                select(func.count(Booking.id)).where(Booking.candidate_id == user.candidate_id)
+            )
+        ).scalar() or 0
+        payment_rows = (
+            await db.execute(
+                select(Payment.status, Payment.amount_inr).where(
+                    Payment.candidate_id == user.candidate_id
+                )
+            )
+        ).all()
+        payments_by_cid[user.candidate_id] = len(payment_rows)
+        paid_total_by_cid[user.candidate_id] = sum(
+            int(amt or 0) for p_status, amt in payment_rows if p_status == "Success"
+        )
+
+    return _serialize_admin_user(
+        user,
+        now=now,
+        bookings_by_cid=bookings_by_cid,
+        payments_by_cid=payments_by_cid,
+        paid_total_by_cid=paid_total_by_cid,
+    )

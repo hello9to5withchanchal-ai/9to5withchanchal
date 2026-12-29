@@ -10,7 +10,7 @@ import jwt
 from app.config import settings
 from app.database import AsyncSessionLocal, get_db
 from app.models import AdminUser, Booking, SiteSettings, UserAccount
-from app.security import COOKIE_NAME, USER_COOKIE_NAME
+from app.security import COOKIE_NAME, USER_COOKIE_NAME, get_user_restriction_error
 from app.services.slot_buffer import booking_duration_minutes, effective_end_time
 
 router = APIRouter(tags=["meet"])
@@ -172,11 +172,15 @@ async def get_meet_room_info(
             status_code=401,
             detail="Please sign in to your account to join this video session.",
         )
-    if actor_type == "user" and not _is_user_authorized_for_booking(actor, booking):  # type: ignore[arg-type]
-        raise HTTPException(
-            status_code=403,
-            detail="You do not have permission to access this meeting room.",
-        )
+    if actor_type == "user":
+        restriction_error = get_user_restriction_error(actor)  # type: ignore[arg-type]
+        if restriction_error:
+            raise HTTPException(status_code=403, detail=restriction_error)
+        if not _is_user_authorized_for_booking(actor, booking):  # type: ignore[arg-type]
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have permission to access this meeting room.",
+            )
     if booking.status != "Confirmed":
         raise HTTPException(
             status_code=403,
@@ -235,9 +239,10 @@ async def meet_websocket(websocket: WebSocket, room_code: str):
         if actor_type == "anonymous" or actor is None:
             await websocket.close(code=4401)
             return
-        if actor_type == "user" and not _is_user_authorized_for_booking(actor, booking):  # type: ignore[arg-type]
-            await websocket.close(code=4403)
-            return
+        if actor_type == "user":
+            if get_user_restriction_error(actor) or not _is_user_authorized_for_booking(actor, booking):  # type: ignore[arg-type]
+                await websocket.close(code=4403)
+                return
         if booking.status != "Confirmed":
             await websocket.close(code=4403)
             return

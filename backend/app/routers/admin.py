@@ -1067,6 +1067,28 @@ async def mark_notifications_read(db: AsyncSession = Depends(get_db)):
     return {"marked": len(items)}
 
 
+@router.delete("/notifications/{notification_id}")
+async def delete_notification(notification_id: int, db: AsyncSession = Depends(get_db)):
+    item = (
+        await db.execute(select(NotificationLog).where(NotificationLog.id == notification_id))
+    ).scalar_one_or_none()
+    if not item:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    await db.delete(item)
+    await db.commit()
+    return {"deleted": True, "id": notification_id}
+
+
+@router.delete("/notifications")
+async def clear_all_notifications(db: AsyncSession = Depends(get_db)):
+    items = (await db.execute(select(NotificationLog))).scalars().all()
+    count = len(items)
+    for item in items:
+        await db.delete(item)
+    await db.commit()
+    return {"deleted": count}
+
+
 # ---------- 9. User Accounts (List, Suspend, Block, Unblock) ----------
 def _serialize_admin_user(
     user: UserAccount,

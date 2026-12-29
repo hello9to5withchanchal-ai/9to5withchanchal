@@ -1,5 +1,5 @@
 import { FormEvent, useState } from 'react';
-import { Bell, CheckCheck, KeyRound } from 'lucide-react';
+import { Bell, CheckCheck, KeyRound, Trash2 } from 'lucide-react';
 import { apiRequest } from '../../api/client';
 import { NotificationItem } from '../../types';
 
@@ -10,14 +10,52 @@ export function AdminNotificationsTab({
   notifications: NotificationItem[];
   onRefresh: () => Promise<void>;
 }) {
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [clearing, setClearing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
   const markAllRead = async () => {
-    await apiRequest('/api/admin/notifications/mark-read', { method: 'POST' });
-    await onRefresh();
+    setErrorMsg(null);
+    try {
+      await apiRequest('/api/admin/notifications/mark-read', { method: 'POST' });
+      await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to mark notifications read.');
+    }
+  };
+
+  const deleteNotification = async (id: number) => {
+    setBusyId(id);
+    setErrorMsg(null);
+    try {
+      await apiRequest(`/api/admin/notifications/${id}`, { method: 'DELETE' });
+      await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to delete notification.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const clearAll = async () => {
+    if (!window.confirm('Delete all notifications and delivery logs? This cannot be undone.')) {
+      return;
+    }
+    setClearing(true);
+    setErrorMsg(null);
+    try {
+      await apiRequest('/api/admin/notifications', { method: 'DELETE' });
+      await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to clear notifications.');
+    } finally {
+      setClearing(false);
+    }
   };
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-base font-bold text-[var(--purple)]">
             Notifications &amp; Automated Delivery Log
@@ -26,14 +64,33 @@ export function AdminNotificationsTab({
             Tracks in-app alerts, email confirmations, and WhatsApp notifications.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={markAllRead}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--purple)] px-4 py-2 text-xs font-bold text-white"
-        >
-          <CheckCheck size={14} /> Mark All Read
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={clearing || notifications.length === 0}
+            onClick={() => void markAllRead()}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--purple)] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+          >
+            <CheckCheck size={14} /> Mark All Read
+          </button>
+          {notifications.length > 0 && (
+            <button
+              type="button"
+              disabled={clearing}
+              onClick={() => void clearAll()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+            >
+              <Trash2 size={14} /> {clearing ? 'Clearing...' : 'Clear All'}
+            </button>
+          )}
+        </div>
       </div>
+
+      {errorMsg && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">
+          {errorMsg}
+        </div>
+      )}
 
       <div className="space-y-2.5">
         {notifications.length === 0 ? (
@@ -51,17 +108,29 @@ export function AdminNotificationsTab({
               }`}
             >
               <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Bell size={13} className="text-[var(--purple)]" />
                   <span className="font-bold text-[var(--purple)]">{n.subject || n.event_type}</span>
                   <span className="rounded bg-[var(--cream)] px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--purple)]">
                     {n.channel} · {n.recipient_type}
                   </span>
                 </div>
-                <span className="text-[11px] text-[var(--muted)]">
-                  Status: <strong>{n.delivery_status}</strong> ·{' '}
-                  {new Date(n.created_at).toLocaleString('en-IN')}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-[var(--muted)]">
+                    Status: <strong>{n.delivery_status}</strong> ·{' '}
+                    {new Date(n.created_at).toLocaleString('en-IN')}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busyId === n.id || clearing}
+                    onClick={() => void deleteNotification(n.id)}
+                    aria-label="Delete notification"
+                    title="Delete notification"
+                    className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-red-200 bg-white p-1.5 text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
               </div>
               <p className="whitespace-pre-line text-[var(--muted)]">{n.message}</p>
             </div>

@@ -1503,3 +1503,24 @@ def test_send_email_apps_script_relay():
             assert status_bad == "failed:apps_script"
 
     asyncio.run(_run())
+
+
+def test_admin_delete_and_clear_notifications(client: TestClient):
+    client.post("/api/auth/logout")
+    assert client.delete("/api/admin/notifications/1").status_code == 401
+    assert client.delete("/api/admin/notifications").status_code == 401
+
+    assert client.post("/api/auth/login", json={"email": "chanchal", "password": "admin"}).status_code == 200
+    notifs = client.get("/api/admin/notifications").json()["notifications"]
+    assert len(notifs) >= 2
+
+    target_id = notifs[0]["id"]
+    del_one = client.delete(f"/api/admin/notifications/{target_id}")
+    assert del_one.status_code == 200
+    assert del_one.json() == {"deleted": True, "id": target_id}
+    assert client.delete(f"/api/admin/notifications/{target_id}").status_code == 404
+
+    clear_res = client.delete("/api/admin/notifications")
+    assert clear_res.status_code == 200
+    assert clear_res.json()["deleted"] >= 1
+    assert client.get("/api/admin/notifications").json()["notifications"] == []

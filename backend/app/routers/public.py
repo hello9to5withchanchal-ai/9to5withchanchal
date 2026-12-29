@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from app.config import settings
 from app.database import get_db
 from app.models import (
     Booking,
@@ -15,7 +16,9 @@ from app.models import (
     SiteSettings,
     Testimonial,
     TimeSlot,
+    UserAccount,
 )
+from app.security import get_current_user
 from app.schemas import (
     EnquiryCreate,
     EnquiryCreatedOut,
@@ -59,6 +62,8 @@ async def get_site_bundle(db: AsyncSession = Depends(get_db)):
         "faqs": [FaqItemOut.model_validate(f) for f in faqs],
         "razorpay_configured": is_razorpay_configured(),
         "upi_configured": bool(settings_row and (settings_row.upi_id or "").strip()),
+        "google_client_id": settings.GOOGLE_CLIENT_ID.strip(),
+        "google_auth_configured": bool(settings.GOOGLE_CLIENT_ID.strip()),
     }
 
 
@@ -163,40 +168,56 @@ async def get_approved_testimonials(db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/enquiries", response_model=EnquiryCreatedOut, status_code=status.HTTP_201_CREATED)
-async def create_enquiry(payload: EnquiryCreate, db: AsyncSession = Depends(get_db)):
-    clean_email = payload.email.lower().strip()
+async def create_enquiry(
+    payload: EnquiryCreate,
+    user: UserAccount = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    clean_email = user.email.lower().strip()
     clean_phone = payload.phone.strip()
+    clean_name = payload.full_name.strip()
+    clean_edu = payload.education.strip()
+    clean_problem = payload.career_problem.strip()
 
-    existing_candidate = (
-        await db.execute(
-            select(Candidate).where(or_(Candidate.email == clean_email, Candidate.phone == clean_phone))
-        )
-    ).scalar_one_or_none()
+    candidate: Candidate | None = None
+    if user.candidate_id:
+        candidate = (
+            await db.execute(select(Candidate).where(Candidate.id == user.candidate_id))
+        ).scalar_one_or_none()
+    if not candidate:
+        candidate = (
+            await db.execute(select(Candidate).where(Candidate.email == clean_email))
+        ).scalar_one_or_none()
 
-    if existing_candidate:
-        candidate = existing_candidate
-        candidate.full_name = payload.full_name.strip()
-        candidate.education = payload.education.strip()
-        candidate.career_problem = payload.career_problem.strip()
+    if candidate:
+        candidate.full_name = clean_name
+        candidate.phone = clean_phone or candidate.phone
+        candidate.education = clean_edu
+        candidate.career_problem = clean_problem
         if candidate.status == "Not Interested":
             candidate.status = "New"
     else:
         candidate = Candidate(
-            full_name=payload.full_name.strip(),
+            full_name=clean_name,
             phone=clean_phone,
             email=clean_email,
-            education=payload.education.strip(),
-            career_problem=payload.career_problem.strip(),
+            education=clean_edu,
+            career_problem=clean_problem,
             status="New",
         )
         db.add(candidate)
         await db.flush()
 
+    if not user.candidate_id:
+        user.candidate_id = candidate.id
+    if not user.phone and clean_phone:
+        user.phone = clean_phone
+
     enquiry = Enquiry(
         candidate_id=candidate.id,
         service_interest=payload.service_interest,
-        education=payload.education.strip(),
-        career_problem=payload.career_problem.strip(),
+        education=clean_edu,
+        career_problem=clean_problem,
         source=payload.source,
     )
     db.add(enquiry)

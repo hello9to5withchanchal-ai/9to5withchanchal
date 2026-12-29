@@ -57,7 +57,17 @@ const PUBLIC_AUTH_PATHS = new Set([
   '/api/auth/reset-password',
   '/api/user/auth/login',
   '/api/user/auth/register',
+  '/api/user/auth/google',
 ]);
+
+function isUserProtectedPath(cleanPath: string): boolean {
+  return (
+    cleanPath.startsWith('/api/user') ||
+    cleanPath.startsWith('/api/bookings') ||
+    cleanPath.startsWith('/api/payments') ||
+    cleanPath === '/api/public/enquiries'
+  );
+}
 
 function getAuthHeader(path: string): Record<string, string> {
   const cleanPath = path.split('?')[0];
@@ -66,7 +76,7 @@ function getAuthHeader(path: string): Record<string, string> {
   let token: string | null = null;
   if (cleanPath.startsWith('/api/admin') || cleanPath.startsWith('/api/auth')) {
     token = getAdminToken();
-  } else if (cleanPath.startsWith('/api/user')) {
+  } else if (isUserProtectedPath(cleanPath)) {
     token = getUserToken();
   } else if (cleanPath.startsWith('/api/meet')) {
     token = getAdminToken() || getUserToken();
@@ -81,7 +91,7 @@ function clearStaleTokenOn401(path: string): void {
 
   if (cleanPath.startsWith('/api/admin') || cleanPath.startsWith('/api/auth')) {
     clearAdminToken();
-  } else if (cleanPath.startsWith('/api/user')) {
+  } else if (isUserProtectedPath(cleanPath)) {
     clearUserToken();
   }
 }

@@ -208,7 +208,9 @@ export function PublicHomePage() {
           services={siteBundle.services}
           slots={slots}
           upiConfigured={siteBundle.upi_configured}
+          googleClientId={siteBundle.google_client_id || ''}
           currentUser={currentUser}
+          onUserAuthenticated={setCurrentUser}
           selectedPlanId={selectedPlanId}
           onChangePlanId={setSelectedPlanId}
           selectedService={selectedService}

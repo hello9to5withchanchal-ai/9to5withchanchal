@@ -43,6 +43,10 @@ class UserLoginRequest(BaseModel):
     password: str = Field(min_length=1)
 
 
+class GoogleAuthRequest(BaseModel):
+    credential: str = Field(min_length=20, max_length=4096)
+
+
 class UserAccountOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int

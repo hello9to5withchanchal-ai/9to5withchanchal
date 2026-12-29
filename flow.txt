@@ -32,16 +32,23 @@ PART 1: USER (CANDIDATE) FLOW
   message via the Floating WhatsApp button.
 
 
-2. Optional: User Account Sign Up / Sign In (`/login` & `/account`)
-------------------------------------------------------------------
-- From the Navbar (**Sign In** / **My Account**), user opens `/login`:
-  * **Create Account** (`POST /api/user/auth/register`): enters Full Name, Phone,
-    Email, Password. Automatically links any existing `Candidate` record with
-    the same email so previous bookings & payments appear immediately.
-  * **Sign In** (`POST /api/user/auth/login`): sets an HTTP-only `chanchal_user_token`
-    JWT cookie (`role="user"`).
+2. Mandatory User Sign Up / Sign In (`/login` or Inline Booking Gate)
+--------------------------------------------------------------------
+- Signing in is **required** before saving an enquiry, booking a slot, or
+  making a payment. This ensures real emails and lets users track all bookings
+  and payments in `/account`.
+- Users can sign in via:
+  * **Continue with Google** (`POST /api/user/auth/google`): verifies the
+    Google ID token server-side (`GOOGLE_CLIENT_ID` in `backend/.env`), creates
+    or links the `UserAccount` + `Candidate` with the verified Gmail address.
+  * **Email & Password** (`/login?next=/#schedule`):
+    - **Create Account** (`POST /api/user/auth/register`): Full Name, Phone,
+      Email, Password; auto-links existing `Candidate` records matching email.
+    - **Sign In** (`POST /api/user/auth/login`): sets HTTP-only
+      `chanchal_user_token` JWT cookie (`role="user"`) + Bearer fallback.
 - When signed in on `/`:
-  * The booking form auto-prefills Full Name, Email, and Phone.
+  * Full Name and Phone auto-prefill, and **Email Address is locked** to the
+    signed-in account email (the backend always enforces `user.email`).
 - On `/account` (`GET /api/user/dashboard`):
   * **My Meetings tab**: lists all bookings (`Confirmed`, `Pending`, `Completed`,
     `Cancelled`) with date, time, duration, and a **Join Live Session** button
@@ -54,20 +61,27 @@ PART 1: USER (CANDIDATE) FLOW
 3. Slot Selection & Booking Hold (`#schedule`)
 ----------------------------------------------
 - User picks a Plan (30m ₹149 or 60m ₹249), selects an available Date & Time
-  Slot, fills in Full Name, Phone, Email, Education, and Career Problem, and
-  accepts the Cancellation & Rescheduling Policy.
-- Two paths from here:
+  Slot, and clicks **Continue to Details & Pay**.
+- If **signed out**, the popup displays a **Sign In Required** gate (with
+  inline Google Sign-In when configured + link to `/login?next=%2F%23schedule`)
+  while preserving the selected plan & slot.
+- Once **signed in**, user fills Full Name, Phone, Education, and Career
+  Problem (Email is locked to their account email), and accepts the
+  Cancellation & Rescheduling Policy.
+- Two paths from here (both require authenticated user):
   A) **Save My Enquiry Only (Book Later)**:
      * Calls `POST /api/public/enquiries` -> saves `Candidate` + `Enquiry`
        without reserving a slot.
   B) **Pay ₹149 / ₹249 via UPI QR**:
      1. Calls `POST /api/bookings`:
-        - Creates/updates `Candidate` and `Enquiry`.
+        - Resolves/updates the signed-in user's linked `Candidate` and logs
+          the `Enquiry` row (bound to `user.email`).
         - Checks slot availability and enforces the **30-minute buffer gap**
           between adjacent sessions (`slot_buffer.py`).
         - Creates a `Booking` with `status="Pending"`, a 15-minute temporary
           `hold_expires_at`, and a unique `meet_room_code` (`9to5-<hex>`).
-     2. Calls `POST /api/payments/upi/create-order?booking_id=...`:
+     2. Calls `POST /api/payments/upi/create-order?booking_id=...` (ownership
+        enforced):
         - Reads `SiteSettings.upi_id` & `upi_payee_name`.
         - Builds the locked-amount UPI URI:
           `upi://pay?pa=<upi_id>&pn=<name>&am=<amount>.00&cu=INR&tn=9to5 Session #<id>`

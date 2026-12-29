@@ -1,28 +1,36 @@
 ================================================================================
-9to5withChanchal — CURRENT PROJECT STATUS
+9to5withChanchal — PROJECT STATUS & COMPLETE WEBSITE WORKFLOW
 ================================================================================
-Last Updated: 24 Dec 2026
-Git HEAD: beb7205 (branch: main, in sync with origin/main; local edits pending
-commit for Meet Bearer-token auth and documentation alignment)
+Last Updated: 29 Dec 2026
+Git HEAD: 7d0381b (branch: main, in sync with origin/main; local changes/files
+present for frontend SEO metadata, Career Launchpad brief, and promo graphic)
 
 
 1. Executive Summary
 --------------------
-9to5withChanchal is a full-stack 1-on-1 career guidance platform featuring a
-public landing & booking site, candidate account portal, UPI QR payment +
-admin verification workflow, built-in WebRTC live video room, and an Admin CRM
-/ Calendar / Payments / CMS dashboard.
+9to5withChanchal is a full-stack career guidance platform built around two
+offerings:
 
-Major update since the previous version of this document (07 Dec 2026):
-- The Paytm Payment Gateway workflow (`paytm_service.py`, `PaytmCallbackPage.tsx`,
-  `/api/payments/paytm/*`) has been completely replaced.
-- Active frontend checkout now uses **UPI QR + manual Admin UTR verification**.
-- **Razorpay** API routes remain implemented and tested in the backend as an
-  optional/alternative gateway, though not wired into the frontend checkout UI.
-- Added Candidate Account Portal (`/login`, `/account`), hardened live Meet
-  room access (`/meet/:roomCode`), IST timezone normalization, Bearer + Cookie
-  hybrid authentication, lazy-loaded frontend routes, WebP assets, and
-  GitHub Pages custom domain config (`9to5withchanchal.site`).
+A. LIVE & IMPLEMENTED — 1-on-1 Career Guidance Platform
+   - Public landing & booking site (`/`), Candidate Account Portal (`/login`,
+     `/account`), UPI QR payment + manual Admin UTR verification workflow,
+     built-in WebRTC 1-on-1 live video room (`/meet/:roomCode`), and an Admin
+     CRM / Calendar / Payments / CMS dashboard (`/admin`).
+   - Plans: Standard Career Pack (₹149 / 30 mins) and Premium Career Mentorship
+     (₹249 / 60 mins + 15-day follow-up).
+   - Razorpay API routes remain implemented and tested in the backend as an
+     optional/alternative gateway, though not wired into the frontend UI.
+   - Paytm gateway code has been completely removed.
+
+B. PLANNED (BRIEF RECEIVED 29 DEC 2026) — Career Launchpad – 30 Days (₹499)
+   - Source documents in repo root:
+     * `9to5withChanchal_Career_Launchpad_Website_Development_Brief.pdf`
+     * `WhatsApp Image 2026-12-29 at 10.58.27.jpeg` (promo graphic)
+   - Scope: Add a new paid 30-day group/cohort program (4 Saturdays, 4 live
+     Google Meet sessions, weekly practical assignments, integrated English
+     communication support, ₹499 fee) as a dedicated landing page +
+     registration + payment + confirmation journey, WITHOUT modifying or
+     disrupting existing 1-on-1 services or booking functionality.
 
 
 2. Tech Stack & Architecture
@@ -31,15 +39,26 @@ Major update since the previous version of this document (07 Dec 2026):
 - Backend: FastAPI, Python 3.14 (local venv), SQLAlchemy 2 Async, Pydantic v2
 - Database: SQLite (`aiosqlite`) for local dev/tests; PostgreSQL (`asyncpg`)
   for production (e.g., Supabase Session Pooler)
-- Real-time Video: Built-in WebRTC peer-to-peer rooms with FastAPI WebSocket
-  signaling (`/ws/meet/{room_code}`)
+- Real-time Video (1-on-1 sessions): Built-in WebRTC peer-to-peer rooms with
+  FastAPI WebSocket signaling (`/ws/meet/{room_code}`)
+- Live Sessions (Career Launchpad — planned): External Google Meet (4 Saturdays)
 - Auth: HTTP-only JWT cookies (`chanchal_admin_token`, `chanchal_user_token`)
   plus `Authorization: Bearer` header fallback in `frontend/src/api/client.ts`
   and `backend/app/security.py` (supports cross-origin hosting).
+- User Google Sign-In: `POST /api/user/auth/google` verifies Google ID tokens
+  via `https://oauth2.googleapis.com/tokeninfo` (`aud`, `iss`, `exp`,
+  `email_verified`) using `GOOGLE_CLIENT_ID` in `backend/.env`.
+- Mandatory Sign-In Gate: All enquiries (`POST /api/public/enquiries`),
+  bookings (`POST /api/bookings`), and payment endpoints (UPI QR & Razorpay
+  create/verify) require a signed-in user (`get_current_user`) and enforce
+  per-user booking ownership (`403` across users). Razorpay webhook stays
+  signature-verified (`X-Razorpay-Signature`).
 - Core DB Models (`backend/app/models.py`):
   `AdminUser`, `UserAccount`, `SiteSettings`, `ServiceItem`, `FaqItem`,
   `Candidate`, `Enquiry`, `TimeSlot`, `Booking`, `Payment`, `JobVacancy`,
   `Testimonial`, `NotificationLog`.
+  (Note: Career Launchpad registrations will need dedicated model(s)/endpoints
+  or nullable slot support because current `Booking.slot_id` is `NOT NULL`.)
 
 
 3. Payment Gateways Status
@@ -125,7 +144,231 @@ Admin Routes (`/admin/login`, `/admin/reset-password`, `/admin`):
     delivery logs, unread badge, mark-read, password update.
 
 
-5. Background Services & Notifications
+5. COMPLETE WEBSITE WORKFLOW — USER (CANDIDATE)
+-----------------------------------------------
+
+5A. Live 1-on-1 Career Guidance Workflow (Implemented)
+......................................................
+Step 1 — Landing & Discovery (`/`)
+  - Page loads site settings, services, FAQs, `upi_configured`
+    (`GET /api/public/site`), open slots with 30-min buffer checks
+    (`GET /api/public/slots`), active job vacancies + Reels
+    (`GET /api/public/jobs`), approved testimonials
+    (`GET /api/public/testimonials`), and silent auth check
+    (`GET /api/user/auth/me`).
+  - User explores Guidance Plans:
+    * Standard Career Pack — ₹149 (30 mins)
+    * Premium Career Mentorship — ₹249 (60 mins + 15-day follow-up)
+  - Optional actions: view Job Reels, read FAQs/Policies, submit a review
+    (`POST /api/public/testimonials`, hidden until Admin approves), or tap
+    the Floating WhatsApp button.
+
+Step 2 — Mandatory Account Sign Up / Sign In (`/login` or inline popup)
+  - Signing in is **required** before submitting an enquiry, holding a slot,
+    or making a payment. This captures verified emails and lets every user
+    track booking & payment history.
+  - Options:
+    * **Continue with Google** (`POST /api/user/auth/google`): verifies Google
+      ID token server-side (`GOOGLE_CLIENT_ID` required), creates/links
+      `UserAccount` + `Candidate` with verified Gmail.
+    * **Email & Password** (`/login`, `POST /api/user/auth/register` or
+      `/api/user/auth/login`): supports `?next=/#schedule` redirect back to
+      the booking section after signing in.
+  - When signed in, `/` auto-prefills Full Name & Phone and **locks Email
+    Address** to the signed-in account email (server enforces `user.email`).
+  - Inside `/account` (`GET /api/user/dashboard`):
+    * My Meetings tab: shows all bookings (`Confirmed`, `Pending`, `Completed`,
+      `Cancelled`) with date, time, duration, **Join Live Session** button
+      (`/meet/<meet_room_code>`), and **Copy Link** for confirmed sessions.
+    * Payment History tab: shows date, service, Order ID, UTR / Payment ID,
+      amount (`₹`), and status (`Pending`, `Success`, `Failed`, `Refunded`).
+
+Step 3 — Select Plan, Slot & Submit Details (`#schedule`)
+  - User selects a plan (30m ₹149 or 60m ₹249), picks an available date & time
+    slot, and clicks **Continue to Details & Pay**.
+  - If signed out, the popup opens a **Sign In Required** gate (with inline
+    Google Sign-In + link to `/login?next=%2F%23schedule`) while keeping the
+    selected plan & slot intact.
+  - Once signed in, user enters Full Name, Phone, Education, Career Problem
+    (Email is read-only / verified from account), and accepts the Cancellation
+    & Rescheduling Policy.
+  - Two choices:
+    a) Save Enquiry Only (Book Later): calls `POST /api/public/enquiries`
+       (auth required) and saves `Candidate` + `Enquiry` without holding a slot.
+    b) Pay ₹149 / ₹249 via UPI QR:
+       1. `POST /api/bookings` (auth required) reserves the slot with
+          `status="Pending"`, a 15-minute `hold_expires_at`, 30-min buffer
+          validation, and a unique `meet_room_code` (`9to5-<hex>`).
+       2. `POST /api/payments/upi/create-order?booking_id=...` (auth + owner
+          required) generates an amount-locked `upi://pay?...` URI and inline
+          SVG QR code (`Pending` `Payment` record).
+
+Step 4 — UPI Payment & UTR Submission
+  - User scans the QR code (GPay / PhonePe / Paytm / BHIM) or taps **Open UPI
+    App** on mobile to pay ₹149 / ₹249.
+  - User enters the 12-22 char UTR / Reference Number and submits
+    (`POST /api/payments/upi/submit`).
+  - System rejects duplicate UTRs, extends the slot hold to 60 minutes while
+    awaiting verification, notifies Admin (`upi_payment_submitted`), and shows
+    the **"Confirmation Email Within 5 Minutes"** status screen with Booking ID,
+    UTR, held slot, and a link to `/account`.
+
+Step 5 — Confirmation & Live 1-on-1 Video Session (`/meet/:roomCode`)
+  - After Admin approves payment, the user receives a confirmation email (and
+    optional WhatsApp) with receipt details and their `/meet/<meet_room_code>`
+    link; `/account` updates to **Confirmed**.
+  - At session time, the user opens `/meet/<meet_room_code>`:
+    * Requires signed-in matching candidate (or admin), `Confirmed` status, and
+      IST time within `[start - 15 mins, end + 30 mins]`.
+    * Camera/mic preview lobby -> **Join Live Session Now** -> WebRTC call with
+      audio/video, screen sharing, and live chat (`/ws/meet/<room_code>`).
+
+Step 6 — Automated Cleanup & Unpaid Reminder
+  - If the user abandons checkout without submitting a UTR, the 15-min hold
+    auto-expires (`Cancelled` booking, `Failed` payment) and a one-time
+    follow-up reminder email is sent after `UNPAID_REMINDER_DELAY_SECONDS`.
+
+5B. Career Launchpad – 30 Days Workflow (₹499) (Planned — Not Yet Built)
+........................................................................
+Goal: A visitor understands the 30-day program, reviews the 4-week plan,
+registers, pays ₹499, and receives clear confirmation without confusion.
+
+Step 1 — Discovery
+  - User spots **Career Launchpad – 30 Days (₹499)** in the existing Services
+    section, Pricing area, or Navigation bar and opens its dedicated landing
+    page (e.g., `/career-launchpad`).
+
+Step 2 — Explore Dedicated Landing Page
+  - Hero: "Get Interview-Ready in Just 30 Days!" + highlights (4 Live Google
+    Meet Sessions, Weekly Practical Assignments, Interview Prep & Mock
+    Practice, English Communication Support, Guidance & Feedback), ₹499 price,
+    and **ENROLL NOW** CTA.
+  - About the Program: practice-focused 30-day format (1 live session every
+    Saturday + weekly assignments + feedback).
+  - 4-Week Curriculum Cards (each showing Topics Covered + Weekly Assignment):
+    * Week 1 — Interview Fundamentals (60-90s intro video, resume, 10 HR Qs)
+    * Week 2 — HR Interview & Communication (record 10 HR Qs, 5 daily English
+      sentences, HR questionnaire)
+    * Week 3 — Practical Interview Practice (full mock recording, resume &
+      LinkedIn update, find 5 jobs & practise applying)
+    * Week 4 — Final Assessment & Career Roadmap (final self-assessment,
+      personal career action plan, next 30-day job-search plan)
+  - Integrated English Communication Support table (Weeks 1-4; not a separate
+    English-speaking course).
+  - How It Works: 1. Join -> 2. Attend -> 3. Practise -> 4. Improve.
+  - Program Inclusions (9 items) & FAQs (8 items, explicitly stating no job
+    guarantee).
+
+Step 3 — Sign In & Complete Registration Form (11 Fields)
+  - User must sign in first (Google Sign-In / account) so email is verified
+    and enrollment appears in `/account`.
+  - Fields:
+    * Full Name
+    * WhatsApp Number
+    * Email Address (locked to signed-in account email)
+    * Age
+    * City / Location
+    * Education Qualification
+    * Passing Year
+    * Fresher / Experienced
+    * Current Job Status
+    * Preferred Job Role / Career Field
+    * Main Interview or Career Challenge
+  - Form validates all fields before moving to payment.
+
+Step 4 — Payment (₹499) via UPI QR + Admin UTR Verification
+  - Confirmed payment method: **UPI QR + Admin UTR verification** (same flow
+    as live 1-on-1 checkout; amount locked at ₹499).
+  - Must clearly distinguish and display three states:
+    * **Pending** (awaiting payment completion or admin UTR verification)
+    * **Successful** (verified payment only — never shown before confirmation)
+    * **Failed** (with retry option and clear error message)
+
+Step 5 — Confirmation / Thank You Page & Onboarding
+  - Redirects/shows a **Thank You / Registration Successful** screen only after
+    confirmed payment.
+  - Displays next steps and how batch schedule / Google Meet links will be
+    shared.
+  - Sends confirmation via Email (and WhatsApp if configured).
+
+Step 6 — 30-Day Program Delivery (Off-Site / Cohort)
+  - Attend 4 live Saturday Google Meet sessions, submit weekly assignments via
+    the confirmed channel, receive feedback, and finish with a personal 30-day
+    job-search action plan.
+
+
+6. COMPLETE WEBSITE WORKFLOW — ADMIN (CHANCHAL)
+-----------------------------------------------
+
+6A. Admin Auth & One-Time Setup (Implemented)
+.............................................
+1. Sign in at `/admin/login` (`POST /api/auth/login`, sets HTTP-only
+   `chanchal_admin_token` cookie, separate from user accounts).
+   - Supports Forgot Password (`/api/auth/forgot-password` ->
+     `/admin/reset-password`) and Change Password inside **Settings**.
+2. Open `/admin` -> **Website CMS**:
+   - Configure **UPI ID** & **UPI Payee Display Name** (enables UPI QR checkout).
+   - Configure **WhatsApp Number**, **Contact Email**, **Instagram URL**,
+     Standard session fee (`session_charge_inr`), policies, photos, services,
+     and FAQs.
+
+6B. Live 1-on-1 Career Guidance Admin Workflow (Implemented)
+............................................................
+1. Calendar & Slot Management (**Bookings & Calendar** tab):
+   - Create individual slots or **Bulk Generate Slots** over a date range
+     (`POST /api/admin/slots/bulk`); backend enforces 30-min buffer gaps.
+   - Block/unblock open slots, inspect pending/confirmed bookings, reschedule
+     a booking (auto-emails updated date/time + `/meet/...` link), cancel a
+     booking, or click **Join Meet** to host `/meet/<room_code>`.
+2. Payment Verification (**Payments & Revenue** tab):
+   - Receive email + unread bell alert (`upi_payment_submitted`) with amount,
+     candidate name, and UTR.
+   - Verify bank/UPI credit, then take action (filterable by `Pending`,
+     `Success`, `Failed`, `Refunded`):
+     * **Approve & Send Email** (`POST /api/admin/payments/{id}/approve`):
+       sets Payment `Success` + `paid_at`, Booking `Confirmed`, Slot
+       `is_booked=True`, Candidate `Booked`, and emails confirmation + Meet
+       link (plus optional WhatsApp).
+     * **Reject** (`POST /api/admin/payments/{id}/reject`): sets Payment
+       `Failed`, cancels booking, frees slot, emails reason to candidate.
+     * **Mark Refunded** (`POST /api/admin/payments/{id}/refund`): marks a
+       successful payment `Refunded` with optional reason.
+   - Click **Export CSV** (`GET /api/admin/payments/export`, authenticated via
+     `apiDownload()`) for accounting reports.
+3. Day-to-Day Operations (Other Admin Tabs):
+   - **Overview**: live KPIs (enquiries, bookings, today's/upcoming sessions,
+     pending follow-ups, total revenue) + 7-day & 6-month revenue charts.
+   - **Candidate CRM**: search, pipeline (`New -> Contacted -> Interested ->
+     Booked -> Not Interested`), private notes, follow-up reminders, 1-click
+     WhatsApp chat (`wa.me`).
+   - **Job Vacancies**: CRUD for listings with Instagram Reel links & expiry
+     dates.
+   - **Testimonials**: approve/reject/delete candidate-submitted reviews.
+   - **Notifications & Settings**: delivery log audit (`sent` / `failed` /
+     `skipped_*`), mark-read, password change.
+
+6C. Career Launchpad – 30 Days Admin Workflow (Planned — Not Yet Built)
+.......................................................................
+1. Batch & Content Management:
+   - Keep program details (batch start date, Saturday session time, syllabus,
+     FAQs, pricing) easy to update for future batches.
+2. Monitor Registrations & Payment Statuses:
+   - Dedicated admin view/tab (or filter inside Payments/CRM) displaying all
+     11 registration fields alongside payment status (`Pending`, `Success`,
+     `Failed`, `Refunded`) and batch identifier.
+3. Verify / Confirm Enrollments:
+   - If using **UPI QR**: check bank/UPI credit, Approve/Reject UTR (same flow
+     as 1-on-1), triggering confirmation email/WhatsApp.
+   - If using **Razorpay**: payment verifies automatically via signature &
+     webhook; admin monitors exceptions, failed payments, and refunds.
+4. Onboarding & Cohort Delivery:
+   - Export/review confirmed batch roster (CSV/list), add confirmed participants
+     to batch communication group, share Saturday Google Meet links and weekly
+     assignment instructions, review submitted tasks within the agreed
+     turnaround time, and provide feedback through Weeks 1-4.
+
+
+7. Background Services & Notifications
 --------------------------------------
 - `backend/app/services/reminder_service.py` (started in `main.py` lifespan):
   * Cleans up expired `Pending` bookings whose 15-min hold elapsed without a
@@ -140,13 +383,13 @@ Admin Routes (`/admin/login`, `/admin/reset-password`, `/admin`):
     `NotificationLog` and records structured failure logs.
 
 
-6. Recent Hardening Changes (Commit beb7205)
---------------------------------------------
+8. Recent Hardening Changes (Included in Current Branch)
+--------------------------------------------------------
 - Production config checks in `backend/app/main.py` (`_validate_production_config`):
   fails fast if `ENVIRONMENT=production` with default `JWT_SECRET_KEY`; warns
   on weak `DEFAULT_ADMIN_PASSWORD`, non-email `DEFAULT_ADMIN_EMAIL`, or SMTP
   fallback without `RESEND_API_KEY`.
-- Authorization fix: `GET /api/bookings/{booking_id}` now requires
+- Authorization fix: `GET /api/bookings/{booking_id}` requires
   `get_authenticated_actor` (401 for anonymous, 403 for other users).
 - Data protection: `POST /api/bookings` no longer overwrites an existing
   candidate's name/education/career_problem when unauthenticated (latest
@@ -158,15 +401,14 @@ Admin Routes (`/admin/login`, `/admin/reset-password`, `/admin`):
   `apiDownload()` instead of an unauthenticated `<a href>` for CSV export.
 - Performance: route-level code splitting with `React.lazy` + `Suspense` in
   `App.tsx`; WebP image assets added under `frontend/src/assets/images/`.
-- Meet room cross-origin auth fix (uncommitted): `backend/app/routers/meet.py`
-  now accepts `Authorization: Bearer` headers on `GET /api/meet/{room_code}`
-  and `?token=` query params on `WS /ws/meet/{room_code}` (matching
-  `MeetRoomPage.tsx`), with a test in `backend/tests/test_api.py`.
-- Aligned `README.md` and `cloud.txt` with the active UPI QR workflow,
-  `₹149`/`₹249` plans, GitHub Pages + Render setup, and Cloud Run option.
+- Meet room cross-origin auth: `backend/app/routers/meet.py` accepts
+  `Authorization: Bearer` headers on `GET /api/meet/{room_code}` and `?token=`
+  query params on `WS /ws/meet/{room_code}` (matching `MeetRoomPage.tsx`).
+- Pending local SEO additions (uncommitted): updates in `frontend/index.html`,
+  plus new `frontend/public/llms.txt` and `frontend/public/og-image.jpg`.
 
 
-7. Deployment Configuration
+9. Deployment Configuration
 ---------------------------
 - Frontend (current config):
   * `frontend/package.json` sets `"homepage": "https://9to5withchanchal.site"`
@@ -181,41 +423,54 @@ Admin Routes (`/admin/login`, `/admin/reset-password`, `/admin`):
     for in-memory WebSocket Meet signaling).
 
 
-8. Verification Status (Checked 24 Dec 2026)
---------------------------------------------
+10. Verification Status (Last Checked: 29 Dec 2026)
+---------------------------------------------------
 - Backend tests (`cd backend && .venv/bin/pytest -q`):
-  * 10 passed, 1 warning (`StarletteDeprecationWarning` on `httpx`/TestClient).
-  * Covers health/public bundle, booking conflicts, Razorpay verification &
-    webhook, Meet room cookie + Bearer/WS `?token=` access, Rs. 149/249 plans,
-    30-min buffer gap, unpaid reminders, reschedule/CMS sync, user portal, and
-    UPI QR + admin approve/reject/cleanup + 401/403 booking status checks.
-- Frontend type check (`cd frontend && npm run lint` / `tsc -b --noEmit`):
-  * Passed with 0 errors.
+  * 12 passed, 1 warning (`StarletteDeprecationWarning` on `httpx`/TestClient).
+  * Covers health/public bundle, mandatory sign-in (`401` anonymous, `403`
+    cross-user) across enquiries/bookings/payments, Google Sign-In ID token
+    verification (`aud`, `email_verified`, valid flow + spoofed-email binding),
+    booking conflicts, Razorpay verification & webhook, Meet room cookie +
+    Bearer/WS `?token=` access, Rs. 149/249 plans, 30-min buffer gap, unpaid
+    reminders, reschedule/CMS sync, user portal, CRM delete cascade, and UPI QR
+    + admin approve/reject/cleanup.
+- Frontend type check & build (`cd frontend && npm run lint && npm run build`):
+  * Passed with 0 errors (Vite production bundle built cleanly).
 
 
-9. Known Gaps & Pending Follow-Ups
-----------------------------------
-1. Testing default for reminders:
-   - `UNPAID_REMINDER_DELAY_SECONDS` defaults to `10` seconds in
-     `backend/app/config.py` and `.env.example`; set to e.g. `1800` (30 mins)
-     in production.
-2. File upload persistence:
-   - Photos uploaded via `/api/admin/cms/upload` save to local
-     `backend/uploads/`, which is ephemeral on Render/Cloud Run restarts unless
-     using external URLs (e.g., Supabase Storage / Cloudinary) or a mounted
-     persistent volume.
-3. Repo hygiene:
-   - Miscellaneous images (`image.png`, `WhatsApp Image *.jpeg`) exist in the
-     root and `frontend/`.
-   - Local `backend/.venv` still has unused `paytmchecksum` installed.
-4. Security note on WS query token:
-   - Browser WebSocket API cannot set custom `Authorization` headers, so the
-     cross-origin fallback passes `?token=` in the URL; always serve production
-     traffic over HTTPS/`wss://`.
+11. Known Gaps & Pre-Launch Items to Confirm
+--------------------------------------------
+Existing platform follow-ups:
+1. `UNPAID_REMINDER_DELAY_SECONDS` defaults to `10` seconds in
+   `backend/app/config.py` and `.env.example`; set to e.g. `1800` (30 mins)
+   in production.
+2. Photos uploaded via `/api/admin/cms/upload` save to local `backend/uploads/`,
+   which is ephemeral on Render/Cloud Run restarts unless using external URLs
+   (e.g., Supabase Storage / Cloudinary) or a mounted persistent volume.
+3. Miscellaneous images (`image.png`, `WhatsApp Image *.jpeg`) exist in the
+   repo root; local `backend/.venv` still has unused `paytmchecksum`.
+4. Browser WebSocket API cannot set custom `Authorization` headers, so the
+   cross-origin fallback passes `?token=` in the URL; always serve production
+   traffic over HTTPS/`wss://`.
+
+Career Launchpad – 30 Days pre-launch checklist (from brief):
+5. Next batch start date & Saturday session time.
+6. Assignment submission channel & feedback turnaround time.
+7. Payment method decided: **UPI QR + Admin UTR verification** (same as 1-on-1).
+8. Set `GOOGLE_CLIENT_ID` in deployed backend `.env` (and authorize
+   `https://9to5withchanchal.site` + `http://localhost:5173` in Google Cloud
+   Console OAuth Origins) to activate the Google Sign-In button.
+9. Confirm live Resend/SMTP email and WhatsApp Cloud API credentials in the
+   deployed backend environment.
+10. Confirm contact email domain alignment (`hello@9to5withchanchal.in` default
+    in `models.py` vs. website domain `https://9to5withchanchal.site`).
 
 
-10. Key Files Reference
+12. Key Files Reference
 -----------------------
+- Brief & Promo Graphic:
+  `9to5withChanchal_Career_Launchpad_Website_Development_Brief.pdf`,
+  `WhatsApp Image 2026-12-29 at 10.58.27.jpeg`
 - App Entry & Prod Checks: `backend/app/main.py`, `backend/app/config.py`
 - DB Models & Schemas: `backend/app/models.py`, `backend/app/schemas.py`
 - Auth & Security: `backend/app/security.py`, `backend/app/routers/auth.py`,
@@ -231,9 +486,10 @@ Admin Routes (`/admin/login`, `/admin/reset-password`, `/admin`):
 - API Tests: `backend/tests/test_api.py`
 - Frontend Routing & API Client: `frontend/src/App.tsx`,
   `frontend/src/api/client.ts`
-- Frontend Booking & Checkout: `frontend/src/components/public/SchedulePreviewSection.tsx`,
+- Frontend Booking & Checkout:
+  `frontend/src/components/public/SchedulePreviewSection.tsx`,
   `frontend/src/data/plans.ts`
 - Frontend Pages: `frontend/src/pages/PublicHomePage.tsx`,
   `frontend/src/pages/UserLoginPage.tsx`, `frontend/src/pages/UserAccountPage.tsx`,
   `frontend/src/pages/MeetRoomPage.tsx`, `frontend/src/pages/AdminDashboardPage.tsx`
-- Workflow & Cloud Guides: `flow.txt`, `cloud.txt`, `firebase.json`
+- Workflow & Cloud Guides: `flow.txt`, `cloud.txt`, `firebase.json`, `README.md`

@@ -1,13 +1,23 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Lock, Mail, Phone, User } from 'lucide-react';
 import { apiRequest, setUserToken } from '../api/client';
 import { BrandMark } from '../components/BrandMark';
-import { UserAccount } from '../types';
+import { GoogleSignInButton } from '../components/GoogleSignInButton';
+import { SiteBundle, UserAccount } from '../types';
+
+function getSafeNextPath(raw: string | null): string {
+  if (!raw) return '/account';
+  if (!raw.startsWith('/') || raw.startsWith('//')) return '/account';
+  return raw;
+}
 
 export function UserLoginPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const nextPath = getSafeNextPath(searchParams.get('next'));
   const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [googleClientId, setGoogleClientId] = useState('');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -18,12 +28,18 @@ export function UserLoginPage() {
 
   useEffect(() => {
     let mounted = true;
-    apiRequest<UserAccount>('/api/user/auth/me')
-      .then(() => {
-        if (mounted) navigate('/account', { replace: true });
-      })
-      .catch(() => {
-        // Not logged in
+    Promise.all([
+      apiRequest<UserAccount>('/api/user/auth/me').catch(() => null),
+      apiRequest<SiteBundle>('/api/public/site').catch(() => null),
+    ])
+      .then(([user, bundle]) => {
+        if (!mounted) return;
+        if (bundle?.google_client_id) {
+          setGoogleClientId(bundle.google_client_id);
+        }
+        if (user) {
+          navigate(nextPath, { replace: true });
+        }
       })
       .finally(() => {
         if (mounted) setCheckingAuth(false);
@@ -31,7 +47,7 @@ export function UserLoginPage() {
     return () => {
       mounted = false;
     };
-  }, [navigate]);
+  }, [navigate, nextPath]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -56,7 +72,7 @@ export function UserLoginPage() {
       if (res.access_token) {
         setUserToken(res.access_token);
       }
-      navigate('/account');
+      navigate(nextPath);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Authentication failed.');
     } finally {
@@ -89,6 +105,23 @@ export function UserLoginPage() {
               : 'Use the same email you book with to track your sessions and receipts.'}
           </p>
         </div>
+
+        {googleClientId && (
+          <div className="mb-5">
+            <GoogleSignInButton
+              clientId={googleClientId}
+              text="continue_with"
+              onSuccess={() => navigate(nextPath, { replace: true })}
+              onError={(msg) => setErrorMsg(msg)}
+            />
+            <div className="relative mt-4 text-center">
+              <div className="absolute inset-x-0 top-1/2 border-t border-[var(--border)]" />
+              <span className="relative bg-white px-2.5 text-[11px] font-medium text-[var(--muted)]">
+                or continue with email
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* Mode Toggle */}
         <div className="mb-5 grid grid-cols-2 rounded-xl border border-[var(--border)] bg-[var(--ivory)] p-1 text-xs font-bold">

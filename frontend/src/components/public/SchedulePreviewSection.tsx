@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  Lock,
   MessageCircle,
   QrCode,
   ShieldCheck,
@@ -19,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../../api/client';
+import { GoogleSignInButton } from '../GoogleSignInButton';
 import {
   Booking,
   PlanId,
@@ -56,7 +58,9 @@ interface SchedulePreviewSectionProps {
   services: ServiceItem[];
   slots: TimeSlot[];
   upiConfigured: boolean;
+  googleClientId?: string;
   currentUser?: UserAccount | null;
+  onUserAuthenticated?: (user: UserAccount | null) => void;
   selectedPlanId: PlanId;
   onChangePlanId: (planId: PlanId) => void;
   selectedService: string;
@@ -87,7 +91,9 @@ export function SchedulePreviewSection({
   services,
   slots,
   upiConfigured,
+  googleClientId = '',
   currentUser,
+  onUserAuthenticated,
   selectedPlanId,
   onChangePlanId,
   selectedService,
@@ -197,7 +203,7 @@ export function SchedulePreviewSection({
     if (!currentUser) return;
     setFullName((prev) => prev || currentUser.full_name || '');
     setPhone((prev) => prev || currentUser.phone || '');
-    setEmail((prev) => prev || currentUser.email || '');
+    setEmail(currentUser.email || '');
   }, [currentUser]);
 
   const [loading, setLoading] = useState(false);
@@ -298,6 +304,10 @@ export function SchedulePreviewSection({
   const handleSaveEnquiryOnly = async () => {
     setErrorMsg(null);
     setInfoMsg(null);
+    if (!currentUser) {
+      setErrorMsg('Please sign in first to save your enquiry.');
+      return;
+    }
     if (!validateDetails()) return;
 
     setLoading(true);
@@ -309,7 +319,7 @@ export function SchedulePreviewSection({
           body: JSON.stringify({
             full_name: fullName,
             phone,
-            email,
+            email: currentUser.email,
             education,
             career_problem: careerProblem,
             service_interest: `${activePlan.name} (₹${activePlan.priceInr}) — ${selectedService}`,
@@ -319,7 +329,11 @@ export function SchedulePreviewSection({
       );
       setInfoMsg(res.message);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to save enquiry.');
+      const message = err instanceof Error ? err.message : 'Unable to save enquiry.';
+      if (/authentication required|invalid or expired user session/i.test(message)) {
+        onUserAuthenticated?.(null);
+      }
+      setErrorMsg(message);
     } finally {
       setLoading(false);
     }
@@ -330,6 +344,10 @@ export function SchedulePreviewSection({
     setErrorMsg(null);
     setInfoMsg(null);
 
+    if (!currentUser) {
+      setErrorMsg('Please sign in first to book a session.');
+      return;
+    }
     if (!validateDetails()) return;
     if (!effectiveSlotId) {
       setErrorMsg('Please select an available date and time slot, or save an enquiry.');
@@ -350,7 +368,7 @@ export function SchedulePreviewSection({
           service_name: `${activePlan.name} — ${selectedService}`,
           full_name: fullName,
           phone,
-          email,
+          email: currentUser.email,
           education,
           career_problem: careerProblem,
         }),
@@ -366,7 +384,11 @@ export function SchedulePreviewSection({
     } catch (err) {
       setLoading(false);
       await onSlotsRefresh();
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to initiate session booking.');
+      const message = err instanceof Error ? err.message : 'Unable to initiate session booking.';
+      if (/authentication required|invalid or expired user session/i.test(message)) {
+        onUserAuthenticated?.(null);
+      }
+      setErrorMsg(message);
     }
   };
 
@@ -414,7 +436,11 @@ export function SchedulePreviewSection({
       }
       await onSlotsRefresh();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not submit UPI reference.');
+      const message = err instanceof Error ? err.message : 'Could not submit UPI reference.';
+      if (/authentication required|invalid or expired user session/i.test(message)) {
+        onUserAuthenticated?.(null);
+      }
+      setErrorMsg(message);
     } finally {
       setLoading(false);
     }
@@ -1093,7 +1119,9 @@ export function SchedulePreviewSection({
 
                     <div className="flex items-center justify-center gap-1.5 rounded-lg bg-emerald-50 py-1.5 text-[11px] font-semibold text-emerald-800">
                       <ShieldCheck size={13} className="text-emerald-600" />
-                      Form opens in a quick popup · Confirmed in 5 mins
+                      {currentUser
+                        ? 'Signed in · Confirmed within 5 mins'
+                        : 'Sign in required to book & track history'}
                     </div>
 
                     {whatsappUrl && (
@@ -1139,6 +1167,8 @@ export function SchedulePreviewSection({
                     ? 'Payment Submitted'
                     : upiOrder
                     ? 'Scan & Pay via UPI'
+                    : !currentUser
+                    ? 'Sign In Required'
                     : 'Step 3 · Your Details & Payment'}
                 </div>
                 <h3 className="font-display mt-0.5 truncate text-lg font-semibold text-white sm:text-xl">
@@ -1148,6 +1178,8 @@ export function SchedulePreviewSection({
                     ? 'Verification in Progress'
                     : upiOrder
                     ? `Pay ₹${upiOrder.amount_inr} to Confirm Slot`
+                    : !currentUser
+                    ? 'Sign in to Continue Booking'
                     : `${activePlan.name} · ₹${activePlan.priceInr}`}
                 </h3>
                 {!confirmedBooking && !pendingVerification && !upiOrder && (
@@ -1436,6 +1468,62 @@ export function SchedulePreviewSection({
                     </div>
                   </form>
                 </div>
+              ) : !currentUser ? (
+                <div className="space-y-4 py-2 text-center">
+                  <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-[var(--lavender)] text-[var(--navy)]">
+                    <Lock size={26} />
+                  </div>
+                  <div>
+                    <h4 className="font-display text-xl font-bold text-[var(--navy)]">
+                      Please Sign In First
+                    </h4>
+                    <p className="mx-auto mt-1.5 max-w-md text-xs text-[var(--muted)] sm:text-sm">
+                      To book your session, save an enquiry, and track your booking &amp; payment
+                      history (including live video links), please sign in with your verified email.
+                    </p>
+                  </div>
+
+                  {errorMsg && (
+                    <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
+                      {errorMsg}
+                    </div>
+                  )}
+
+                  <div className="mx-auto max-w-sm space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--ivory)] p-4">
+                    {googleClientId && (
+                      <>
+                        <GoogleSignInButton
+                          clientId={googleClientId}
+                          text="continue_with"
+                          onSuccess={(user) => {
+                            setErrorMsg(null);
+                            onUserAuthenticated?.(user);
+                          }}
+                          onError={(msg) => setErrorMsg(msg)}
+                        />
+                        <div className="relative text-center">
+                          <div className="absolute inset-x-0 top-1/2 border-t border-[var(--border)]" />
+                          <span className="relative bg-[var(--ivory)] px-2.5 text-[11px] font-medium text-[var(--muted)]">
+                            or
+                          </span>
+                        </div>
+                      </>
+                    )}
+
+                    <Link
+                      to="/login?next=%2F%23schedule"
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--navy)] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--navy-light)]"
+                    >
+                      Sign In / Create Account with Email
+                      <ArrowRight size={16} />
+                    </Link>
+
+                    <p className="text-[11px] text-[var(--muted)]">
+                      Your selected plan ({activePlan.shortName} · ₹{activePlan.priceInr}) is saved
+                      and ready once you sign in.
+                    </p>
+                  </div>
+                </div>
               ) : (
                 <form onSubmit={handleBookAndPay} className="space-y-4">
                   {/* Compact Selected Slot Strip */}
@@ -1513,19 +1601,23 @@ export function SchedulePreviewSection({
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-bold text-[var(--navy)]">
-                      Email Address *
-                    </label>
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-[var(--navy)]">
+                        Email Address *
+                      </label>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                        <ShieldCheck size={11} /> Account Email
+                      </span>
+                    </div>
                     <input
                       type="email"
                       required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      className="w-full rounded-xl border border-[var(--border)] bg-white px-3.5 py-2.5 text-base text-[var(--navy)] outline-none focus:border-[var(--navy)] sm:text-sm"
+                      readOnly
+                      value={currentUser.email}
+                      className="w-full cursor-not-allowed rounded-xl border border-[var(--border)] bg-[var(--canvas-100)] px-3.5 py-2.5 text-base font-medium text-[var(--charcoal)] outline-none sm:text-sm"
                     />
                     <p className="mt-1 text-[11px] text-[var(--muted)]">
-                      We&apos;ll send your booking receipt and 1-on-1 video call link here.
+                      Locked to your signed-in account so your receipt and live session link always match.
                     </p>
                   </div>
 

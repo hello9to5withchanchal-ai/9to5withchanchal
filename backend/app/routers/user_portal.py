@@ -1,10 +1,15 @@
+import secrets
+import time
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from app.config import settings
 from app.database import get_db
 from app.models import Booking, Candidate, Payment, UserAccount
 from app.schemas import (
+    GoogleAuthRequest,
     UserAccountOut,
     UserDashboardOut,
     UserLoginRequest,
@@ -97,6 +102,120 @@ async def login_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
         )
+
+    token = create_user_access_token(user.id, user.email)
+    set_user_auth_cookie(response, token)
+    return {
+        "user": UserAccountOut.model_validate(user),
+        "access_token": token,
+    }
+
+
+async def verify_google_id_token(credential: str) -> dict:
+    expected_aud = settings.GOOGLE_CLIENT_ID.strip()
+    if not expected_aud:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google Sign-In is not configured yet. Please set GOOGLE_CLIENT_ID on the server.",
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                "https://oauth2.googleapis.com/tokeninfo",
+                params={"id_token": credential},
+            )
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to reach Google to verify sign-in. Please try again.",
+        )
+
+    if resp.status_code != 200:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired Google sign-in token.",
+        )
+
+    data = resp.json()
+    aud = str(data.get("aud") or "").strip()
+    iss = str(data.get("iss") or "").strip()
+    email = str(data.get("email") or "").strip().lower()
+    email_verified = str(data.get("email_verified") or "").strip().lower() == "true"
+    exp_raw = data.get("exp")
+
+    try:
+        exp_ts = int(exp_raw)
+    except (TypeError, ValueError):
+        exp_ts = 0
+
+    if (
+        aud != expected_aud
+        or iss not in ("https://accounts.google.com", "accounts.google.com")
+        or not email
+        or not email_verified
+        or exp_ts <= int(time.time())
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google account verification failed. Please use a verified Google email.",
+        )
+
+    return data
+
+
+@router.post("/auth/google")
+async def google_sign_in(
+    payload: GoogleAuthRequest,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+):
+    claims = await verify_google_id_token(payload.credential)
+    clean_email = str(claims["email"]).strip().lower()
+    display_name = str(claims.get("name") or "").strip() or clean_email.split("@", 1)[0]
+
+    user = (
+        await db.execute(select(UserAccount).where(UserAccount.email == clean_email))
+    ).scalar_one_or_none()
+
+    candidate = (
+        await db.execute(select(Candidate).where(Candidate.email == clean_email))
+    ).scalar_one_or_none()
+
+    if not candidate:
+        candidate = Candidate(
+            full_name=display_name,
+            phone="",
+            email=clean_email,
+            education="",
+            career_problem="",
+            status="New",
+        )
+        db.add(candidate)
+        await db.flush()
+
+    if not user:
+        user = UserAccount(
+            email=clean_email,
+            full_name=display_name,
+            phone=candidate.phone or "",
+            password_hash=hash_password(secrets.token_urlsafe(32)),
+            candidate_id=candidate.id,
+        )
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+    else:
+        updated = False
+        if not user.candidate_id:
+            user.candidate_id = candidate.id
+            updated = True
+        if not user.full_name and display_name:
+            user.full_name = display_name
+            updated = True
+        if updated:
+            await db.commit()
+            await db.refresh(user)
 
     token = create_user_access_token(user.id, user.email)
     set_user_auth_cookie(response, token)

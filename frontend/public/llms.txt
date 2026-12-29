@@ -1,0 +1,30 @@
+# 9to5withChanchal
+
+> 9to5withChanchal provides personalized 1-on-1 online career guidance, ATS-friendly resume improvement, interview confidence coaching, and curated job updates for college students, freshers, active job seekers, and working professionals.
+
+Sessions are conducted live in-app via video call (no extra app required) in English, Hindi, and Marathi. Pricing and slot availability are disclosed upfront before checkout.
+
+## Main Pages
+- [Home](https://9to5withchanchal.site/): Overview of mentorship plans, mentor profile (Chanchal), live booking schedule (IST), services, curated job reels and updates, client reviews, and FAQs.
+
+## Services & Who It's For
+- **Core Services:** One-to-one live career guidance, resume preparation and ATS improvement, communication and interview confidence coaching, job application strategy, and career switch planning.
+- **Audience:** College students, freshers, recent graduates, active job seekers, working professionals, candidates planning a job switch, and anyone seeking clearer career direction.
+
+## Session Plans
+- **Standard Career Pack (₹149 · 30 minutes):** Focused live 1:1 in-app video session covering career direction, resume improvement suggestions, job application guidance, interview tips, communication feedback, a short next-step action plan, and Q&A.
+- **Premium Career Mentorship (₹249 · 60 minutes):** Extended live 1:1 mentorship with job application strategy and platform guidance, full resume review, mock interview practice, English communication and confidence-building exercises, career switch planning, and 15-day follow-up support.
+
+## How Booking Works
+1. Choose a plan (Standard 30-min or Premium 60-min).
+2. Select an available live IST time slot and complete payment via UPI.
+3. Receive confirmation and join the 1-on-1 video session directly on the website.
+
+## Policies & Disclaimer
+- **Rescheduling & Refunds:** Sessions may be rescheduled once when requested at least 12 hours before the booked slot, subject to availability. No-shows or cancellations within 12 hours are non-refundable. If cancelled from the mentor's side, a full refund or priority reschedule is provided.
+- **Privacy:** Contact details and career background are collected solely to schedule sessions, send booking notifications, and assist with enquiries. Bank or UPI credentials are never stored.
+- **Disclaimer:** Career guidance, resume review, interview prep, and job updates are for educational and mentorship purposes only and do not guarantee employment, interviews, or job placement.
+
+## Links
+- [Instagram (@9to5withchanchal)](https://www.instagram.com/9to5withchanchal/)
+- [Sitemap](https://9to5withchanchal.site/sitemap.xml)

@@ -25,7 +25,7 @@ from app.schemas import (
     UpiSubmitOut,
     UpiSubmitRequest,
 )
-from app.security import get_authenticated_actor
+from app.security import get_authenticated_actor, get_current_user
 from app.services.notification_service import log_and_notify
 from app.services.razorpay_service import (
     create_razorpay_order,
@@ -165,61 +165,100 @@ async def _confirm_booking_payment(
     return refreshed
 
 
-@router.post("/bookings", response_model=BookingOut, status_code=status.HTTP_201_CREATED)
-async def create_booking(payload: BookingCreate, db: AsyncSession = Depends(get_db)):
-    now = datetime.now(timezone.utc)
+def _is_user_owner_of_booking(user: UserAccount, booking: Booking) -> bool:
+    if user.candidate_id and user.candidate_id == booking.candidate_id:
+        return True
+    if (
+        booking.candidate
+        and booking.candidate.email.strip().lower() == user.email.strip().lower()
+    ):
+        return True
+    return False
 
-    # Resolve or create candidate
+
+def _assert_user_owns_booking(user: UserAccount, booking: Booking) -> None:
+    if not _is_user_owner_of_booking(user, booking):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access this booking.",
+        )
+
+
+@router.post("/bookings", response_model=BookingOut, status_code=status.HTTP_201_CREATED)
+async def create_booking(
+    payload: BookingCreate,
+    user: UserAccount = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    clean_email = user.email.lower().strip()
+
+    # Resolve or create the authenticated user's own candidate profile
     candidate: Candidate | None = None
-    if payload.candidate_id:
+    if user.candidate_id:
         candidate = (
-            await db.execute(select(Candidate).where(Candidate.id == payload.candidate_id))
+            await db.execute(select(Candidate).where(Candidate.id == user.candidate_id))
         ).scalar_one_or_none()
-        if not candidate:
-            raise HTTPException(status_code=404, detail="Candidate not found")
+    if not candidate:
+        candidate = (
+            await db.execute(select(Candidate).where(Candidate.email == clean_email))
+        ).scalar_one_or_none()
+
+    if payload.candidate_id:
+        if not candidate or payload.candidate_id != candidate.id:
+            target = (
+                await db.execute(select(Candidate).where(Candidate.id == payload.candidate_id))
+            ).scalar_one_or_none()
+            if not target:
+                raise HTTPException(status_code=404, detail="Candidate not found")
+            if target.email.strip().lower() != clean_email:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You can only create bookings for your own account.",
+                )
+            candidate = target
+        if not user.candidate_id:
+            user.candidate_id = candidate.id
     else:
-        if not (payload.full_name and payload.phone and payload.email and payload.education and payload.career_problem):
+        clean_name = (payload.full_name or user.full_name or "").strip()
+        clean_phone = (payload.phone or user.phone or "").strip()
+        clean_edu = (payload.education or "").strip()
+        clean_problem = (payload.career_problem or "").strip()
+        if not (clean_name and clean_phone and clean_edu and clean_problem):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Please complete all candidate details or submit the enquiry form first.",
             )
-        clean_email = payload.email.lower().strip()
-        clean_phone = payload.phone.strip()
-        candidate = (
-            await db.execute(
-                select(Candidate).where(or_(Candidate.email == clean_email, Candidate.phone == clean_phone))
-            )
-        ).scalar_one_or_none()
         if not candidate:
             candidate = Candidate(
-                full_name=payload.full_name.strip(),
+                full_name=clean_name,
                 phone=clean_phone,
                 email=clean_email,
-                education=payload.education.strip(),
-                career_problem=payload.career_problem.strip(),
+                education=clean_edu,
+                career_problem=clean_problem,
                 status="Interested",
             )
             db.add(candidate)
             await db.flush()
         else:
-            # Preserve existing candidate profile details to prevent unauthenticated overwrites;
-            # the newly created Enquiry row stores the latest submitted details.
-            if not candidate.full_name:
-                candidate.full_name = payload.full_name.strip()
-            if clean_phone and not candidate.phone:
+            candidate.full_name = clean_name
+            if clean_phone:
                 candidate.phone = clean_phone
-            if not candidate.education:
-                candidate.education = payload.education.strip()
-            if not candidate.career_problem:
-                candidate.career_problem = payload.career_problem.strip()
+            candidate.education = clean_edu
+            candidate.career_problem = clean_problem
             if candidate.status == "New":
                 candidate.status = "Interested"
+
+        if not user.candidate_id:
+            user.candidate_id = candidate.id
+        if not user.phone and clean_phone:
+            user.phone = clean_phone
 
         enquiry = Enquiry(
             candidate_id=candidate.id,
             service_interest=payload.service_name,
-            education=candidate.education,
-            career_problem=candidate.career_problem,
+            education=clean_edu,
+            career_problem=clean_problem,
             source="booking_flow",
         )
         db.add(enquiry)
@@ -308,6 +347,7 @@ async def create_booking(payload: BookingCreate, db: AsyncSession = Depends(get_
 @router.post("/payments/razorpay/create-order", response_model=RazorpayOrderOut)
 async def create_razorpay_order_for_booking(
     booking_id: int,
+    user: UserAccount = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     booking = (
@@ -319,6 +359,7 @@ async def create_razorpay_order_for_booking(
     ).scalar_one_or_none()
     if not booking:
         raise HTTPException(status_code=404, detail="Booking not found")
+    _assert_user_owns_booking(user, booking)
     if booking.status == "Confirmed":
         raise HTTPException(status_code=400, detail="Booking is already confirmed")
     if booking.status == "Cancelled":
@@ -367,7 +408,11 @@ async def create_razorpay_order_for_booking(
 
 
 @router.post("/payments/razorpay/verify", response_model=RazorpayVerifyOut)
-async def verify_razorpay_payment(payload: RazorpayVerifyRequest, db: AsyncSession = Depends(get_db)):
+async def verify_razorpay_payment(
+    payload: RazorpayVerifyRequest,
+    user: UserAccount = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     payment = (
         await db.execute(
             select(Payment).where(
@@ -381,6 +426,15 @@ async def verify_razorpay_payment(payload: RazorpayVerifyRequest, db: AsyncSessi
     ).scalar_one_or_none()
     if not payment:
         raise HTTPException(status_code=404, detail="Razorpay payment order record not found")
+
+    owner_booking = (
+        await db.execute(
+            select(Booking)
+            .options(selectinload(Booking.slot), selectinload(Booking.candidate))
+            .where(Booking.id == payment.booking_id)
+        )
+    ).scalar_one()
+    _assert_user_owns_booking(user, owner_booking)
 
     if payment.status == "Success":
         booking = (
@@ -528,6 +582,7 @@ def _generate_qr_data_url(upi_uri: str) -> str:
 @router.post("/payments/upi/create-order", response_model=UpiOrderOut)
 async def create_upi_order_for_booking(
     booking_id: int,
+    user: UserAccount = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     booking = (
@@ -539,6 +594,7 @@ async def create_upi_order_for_booking(
     ).scalar_one_or_none()
     if not booking:
         raise HTTPException(status_code=404, detail="Booking not found")
+    _assert_user_owns_booking(user, booking)
     if booking.status == "Confirmed":
         raise HTTPException(status_code=400, detail="Booking is already confirmed")
     if booking.status == "Cancelled":
@@ -604,7 +660,11 @@ async def create_upi_order_for_booking(
 
 
 @router.post("/payments/upi/submit", response_model=UpiSubmitOut)
-async def submit_upi_payment(payload: UpiSubmitRequest, db: AsyncSession = Depends(get_db)):
+async def submit_upi_payment(
+    payload: UpiSubmitRequest,
+    user: UserAccount = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     payment = (
         await db.execute(
             select(Payment).where(
@@ -626,6 +686,7 @@ async def submit_upi_payment(payload: UpiSubmitRequest, db: AsyncSession = Depen
             .where(Booking.id == payment.booking_id)
         )
     ).scalar_one()
+    _assert_user_owns_booking(user, booking)
 
     if payment.status == "Success":
         return UpiSubmitOut(

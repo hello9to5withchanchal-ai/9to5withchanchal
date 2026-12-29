@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     # Uploads
     UPLOAD_DIR: str = str(BASE_DIR / "uploads")
 
+    # Google Sign-In (OAuth 2.0 Web Client ID for verified email login)
+    GOOGLE_CLIENT_ID: str = ""
+
     # Razorpay Payment Gateway
     RAZORPAY_KEY_ID: str = ""
     RAZORPAY_KEY_SECRET: str = ""

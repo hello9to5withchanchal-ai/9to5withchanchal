@@ -47,6 +47,8 @@ export interface SiteBundle {
   faqs: FaqItem[];
   razorpay_configured: boolean;
   upi_configured: boolean;
+  google_client_id?: string;
+  google_auth_configured?: boolean;
 }
 
 export interface TimeSlot {

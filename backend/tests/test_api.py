@@ -19,10 +19,44 @@ os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{TEST_DB}"
 os.environ["RAZORPAY_KEY_ID"] = "rzp_test_9to5_001"
 os.environ["RAZORPAY_KEY_SECRET"] = "test_rzp_secret_key"
 os.environ["RAZORPAY_WEBHOOK_SECRET"] = "test_rzp_webhook_secret"
+os.environ["GOOGLE_CLIENT_ID"] = "test-google-client-id.apps.googleusercontent.com"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.main import app  # noqa: E402
+
+
+def _user_headers(
+    client: TestClient,
+    email: str,
+    full_name: str = "Test User",
+    phone: str = "9876543210",
+    password: str = "userpass123",
+    *,
+    use_cookie: bool = False,
+) -> tuple[dict[str, str], dict]:
+    """Register or sign in a user account and return Bearer Authorization headers + user dict."""
+    reg = client.post(
+        "/api/user/auth/register",
+        json={
+            "full_name": full_name,
+            "email": email,
+            "phone": phone,
+            "password": password,
+        },
+    )
+    if reg.status_code == 201:
+        data = reg.json()
+    else:
+        login = client.post(
+            "/api/user/auth/login",
+            json={"email": email, "password": password},
+        )
+        assert login.status_code == 200, login.text
+        data = login.json()
+    if not use_cookie:
+        client.post("/api/user/auth/logout")
+    return {"Authorization": f"Bearer {data['access_token']}"}, data["user"]
 
 
 @pytest.fixture(scope="module")
@@ -48,9 +82,25 @@ def test_health_and_public_bundle(client: TestClient):
 
 
 def test_enquiry_booking_double_booking_and_razorpay_verification(client: TestClient):
-    # 1. Submit enquiry
+    # Anonymous enquiry/booking must be rejected (401)
+    anon_enq = client.post(
+        "/api/public/enquiries",
+        json={
+            "full_name": "Anon User",
+            "phone": "9876543210",
+            "email": "anon@example.com",
+            "education": "Graduate",
+            "career_problem": "Trying to submit enquiry without signing in.",
+        },
+    )
+    assert anon_enq.status_code == 401
+
+    aarav_headers, _ = _user_headers(client, "aarav@example.com", "Aarav Patil", "9876543210")
+
+    # 1. Submit enquiry as signed-in user
     enq_res = client.post(
         "/api/public/enquiries",
+        headers=aarav_headers,
         json={
             "full_name": "Aarav Patil",
             "phone": "9876543210",
@@ -73,6 +123,7 @@ def test_enquiry_booking_double_booking_and_razorpay_verification(client: TestCl
     # 3. Create pending booking
     book_res = client.post(
         "/api/bookings",
+        headers=aarav_headers,
         json={
             "slot_id": chosen_slot_id,
             "candidate_id": enq_data["candidate_id"],
@@ -85,8 +136,10 @@ def test_enquiry_booking_double_booking_and_razorpay_verification(client: TestCl
     assert book_res.json()["status"] == "Pending"
 
     # 4. Attempt concurrent double-booking on same slot while held -> 409
+    priya_headers, _ = _user_headers(client, "priya@example.com", "Priya Kulkarni", "9988776655")
     conflict_res = client.post(
         "/api/bookings",
+        headers=priya_headers,
         json={
             "slot_id": chosen_slot_id,
             "full_name": "Priya Kulkarni",
@@ -98,10 +151,20 @@ def test_enquiry_booking_double_booking_and_razorpay_verification(client: TestCl
     )
     assert conflict_res.status_code == 409
 
-    # 5. Create Razorpay order (mocking external HTTP call to Razorpay /v1/orders)
+    # 5. Another user cannot create payment order for Aarav's booking (403)
+    cross_order = client.post(
+        f"/api/payments/razorpay/create-order?booking_id={booking_id}",
+        headers=priya_headers,
+    )
+    assert cross_order.status_code == 403
+
+    # 6. Create Razorpay order as Aarav (mocking external HTTP call to Razorpay /v1/orders)
     mock_rzp_order = {"id": "order_RzpTest001", "amount": 14900, "currency": "INR"}
     with patch("app.routers.bookings.create_razorpay_order", new=AsyncMock(return_value=mock_rzp_order)):
-        order_res = client.post(f"/api/payments/razorpay/create-order?booking_id={booking_id}")
+        order_res = client.post(
+            f"/api/payments/razorpay/create-order?booking_id={booking_id}",
+            headers=aarav_headers,
+        )
     assert order_res.status_code == 200
     order_data = order_res.json()
     assert order_data["order_id"] == "order_RzpTest001"
@@ -110,9 +173,10 @@ def test_enquiry_booking_double_booking_and_razorpay_verification(client: TestCl
     assert order_data["amount_inr"] == 149
     rzp_order_id = order_data["order_id"]
 
-    # 6. Invalid Razorpay signature must be rejected (400) and not confirm booking
+    # 7. Invalid Razorpay signature must be rejected (400) and not confirm booking
     bad_verify = client.post(
         "/api/payments/razorpay/verify",
+        headers=aarav_headers,
         json={
             "booking_id": booking_id,
             "razorpay_order_id": rzp_order_id,
@@ -122,7 +186,7 @@ def test_enquiry_booking_double_booking_and_razorpay_verification(client: TestCl
     )
     assert bad_verify.status_code == 400
 
-    # 7. Valid HMAC-SHA256 Razorpay signature confirms booking and marks slot booked
+    # 8. Valid HMAC-SHA256 Razorpay signature confirms booking and marks slot booked
     valid_sig = hmac.new(
         b"test_rzp_secret_key",
         f"{rzp_order_id}|pay_RzpTest001".encode("utf-8"),
@@ -130,6 +194,7 @@ def test_enquiry_booking_double_booking_and_razorpay_verification(client: TestCl
     ).hexdigest()
     good_verify = client.post(
         "/api/payments/razorpay/verify",
+        headers=aarav_headers,
         json={
             "booking_id": booking_id,
             "razorpay_order_id": rzp_order_id,
@@ -221,8 +286,10 @@ def test_razorpay_webhook_and_meet_room(client: TestClient):
     slots = client.get("/api/public/slots").json()
     slot_id = slots[0]["id"]
 
+    rohan_headers, _ = _user_headers(client, "rohan@example.com", "Rohan Kulkarni", "9123456789")
     booking = client.post(
         "/api/bookings",
+        headers=rohan_headers,
         json={
             "slot_id": slot_id,
             "full_name": "Rohan Kulkarni",
@@ -237,7 +304,10 @@ def test_razorpay_webhook_and_meet_room(client: TestClient):
 
     mock_rzp_order = {"id": "order_RzpTest002", "amount": 14900, "currency": "INR"}
     with patch("app.routers.bookings.create_razorpay_order", new=AsyncMock(return_value=mock_rzp_order)):
-        order_res = client.post(f"/api/payments/razorpay/create-order?booking_id={booking_id}")
+        order_res = client.post(
+            f"/api/payments/razorpay/create-order?booking_id={booking_id}",
+            headers=rohan_headers,
+        )
     assert order_res.status_code == 200
     order_id = order_res.json()["order_id"]
 
@@ -273,6 +343,7 @@ def test_razorpay_webhook_and_meet_room(client: TestClient):
     # Verify endpoint now returns Confirmed idempotently
     verify_res = client.post(
         "/api/payments/razorpay/verify",
+        headers=rohan_headers,
         json={
             "booking_id": booking_id,
             "razorpay_order_id": order_id,
@@ -288,8 +359,9 @@ def test_razorpay_webhook_and_meet_room(client: TestClient):
     room_code = verify_res.json()["booking"]["meet_room_code"]
     assert room_code.startswith("9to5-")
 
-    # 1. Logout admin -> unauthenticated access to /api/meet and /ws/meet must be blocked
+    # 1. Logout admin & user -> unauthenticated access to /api/meet and /ws/meet must be blocked
     client.post("/api/auth/logout")
+    client.post("/api/user/auth/logout")
     assert client.get(f"/api/meet/{room_code}").status_code == 401
     with pytest.raises(Exception):
         with client.websocket_connect(f"/ws/meet/{room_code}?client_id=anon&name=Anon&role=candidate"):
@@ -308,16 +380,15 @@ def test_razorpay_webhook_and_meet_room(client: TestClient):
     assert client.get(f"/api/meet/{room_code}").status_code == 403
     client.post("/api/user/auth/logout")
 
-    # 3. Register & sign in as Rohan -> allowed to view room info, but tomorrow's slot is outside session window
-    client.post(
-        "/api/user/auth/register",
+    # 3. Sign in as Rohan -> allowed to view room info, but tomorrow's slot is outside session window
+    rohan_login = client.post(
+        "/api/user/auth/login",
         json={
-            "full_name": "Rohan Kulkarni",
             "email": "rohan@example.com",
-            "phone": "9123456789",
-            "password": "rohanpass123",
+            "password": "userpass123",
         },
     )
+    assert rohan_login.status_code == 200
     room_info = client.get(f"/api/meet/{room_code}")
     assert room_info.status_code == 200
     assert room_info.json()["candidate_name"] == "Rohan Kulkarni"
@@ -388,8 +459,10 @@ def test_booking_plan_packs_149_and_249(client: TestClient):
     slots = client.get("/api/public/slots").json()
     assert len(slots) >= 2
 
+    neha_headers, _ = _user_headers(client, "neha.pack@example.com", "Neha Joshi", "9822110099")
     std_res = client.post(
         "/api/bookings",
+        headers=neha_headers,
         json={
             "slot_id": slots[0]["id"],
             "plan_id": "standard",
@@ -404,8 +477,10 @@ def test_booking_plan_packs_149_and_249(client: TestClient):
     assert std_res.status_code == 201
     assert std_res.json()["amount_inr"] == 149
 
+    sid_headers, _ = _user_headers(client, "siddharth.pack@example.com", "Siddharth More", "9822110088")
     prem_res = client.post(
         "/api/bookings",
+        headers=sid_headers,
         json={
             "slot_id": slots[1]["id"],
             "plan_id": "premium",
@@ -450,8 +525,10 @@ def test_thirty_minute_buffer_gap_enforced(client: TestClient):
     slot_1400 = next(s for s in day_slots if s["start_time"] == "14:00")
 
     # Book 12:00 as 60-min Premium (12:00-13:00) -> 13:00 violates the 30-min gap!
+    kiran_headers, _ = _user_headers(client, "kiran@example.com", "Kiran Deshmukh", "9811223344", use_cookie=False)
     book_prem = client.post(
         "/api/bookings",
+        headers=kiran_headers,
         json={
             "slot_id": slot_1200["id"],
             "plan_id": "premium",
@@ -471,8 +548,10 @@ def test_thirty_minute_buffer_gap_enforced(client: TestClient):
     assert slot_1400["id"] in public_ids
 
     # Direct booking on 13:00 must be rejected with 409
+    pooja_headers, _ = _user_headers(client, "pooja@example.com", "Pooja Nair", "9811223355", use_cookie=False)
     blocked_res = client.post(
         "/api/bookings",
+        headers=pooja_headers,
         json={
             "slot_id": slot_1300["id"],
             "plan_id": "standard",
@@ -491,9 +570,13 @@ def test_thirty_minute_buffer_gap_enforced(client: TestClient):
     assert client.get(f"/api/meet/{prem_room_code}").status_code == 403
 
     client.patch("/api/admin/cms/settings", json={"upi_id": "chanchal@okicici"})
-    prem_order = client.post(f"/api/payments/upi/create-order?booking_id={book_prem.json()['id']}").json()
+    prem_order = client.post(
+        f"/api/payments/upi/create-order?booking_id={book_prem.json()['id']}",
+        headers=kiran_headers,
+    ).json()
     client.post(
         "/api/payments/upi/submit",
+        headers=kiran_headers,
         json={
             "booking_id": book_prem.json()["id"],
             "order_id": prem_order["order_id"],
@@ -514,6 +597,7 @@ def test_thirty_minute_buffer_gap_enforced(client: TestClient):
     # Booking 14:00 (60-min gap >= 30 mins) succeeds
     ok_res = client.post(
         "/api/bookings",
+        headers=pooja_headers,
         json={
             "slot_id": slot_1400["id"],
             "plan_id": "standard",
@@ -530,8 +614,10 @@ def test_thirty_minute_buffer_gap_enforced(client: TestClient):
     # Book 17:00 (30m), then check 16:00 dynamic flags: 30m OK, 60m buffer conflict!
     slot_1600 = next(s for s in day_slots if s["start_time"] == "16:00")
     slot_1700 = next(s for s in day_slots if s["start_time"] == "17:00")
+    ritu_headers, _ = _user_headers(client, "ritu@example.com", "Ritu Verma", "9811223366", use_cookie=False)
     res_1700 = client.post(
         "/api/bookings",
+        headers=ritu_headers,
         json={
             "slot_id": slot_1700["id"],
             "plan_id": "standard",
@@ -558,8 +644,12 @@ def test_unpaid_enquiry_reminder_sent_after_delay_once(client: TestClient):
     from app.database import AsyncSessionLocal
     from app.services.reminder_service import process_unpaid_reminders
 
+    kiran_unpaid_headers, _ = _user_headers(
+        client, "kiran.unpaid@example.com", "Kiran Deshmukh", "9822334455", use_cookie=False
+    )
     res = client.post(
         "/api/public/enquiries",
+        headers=kiran_unpaid_headers,
         json={
             "full_name": "Kiran Deshmukh",
             "phone": "9822334455",
@@ -625,8 +715,12 @@ def test_reschedule_meet_link_and_cms_standard_price_sync(client: TestClient):
     assert len(slots) >= 2
 
     # Booking with standard plan uses CMS session_charge_inr (179)
+    meera_headers, _ = _user_headers(
+        client, "meera.resched@example.com", "Meera Joshi", "9844556677", use_cookie=False
+    )
     book_res = client.post(
         "/api/bookings",
+        headers=meera_headers,
         json={
             "slot_id": slots[0]["id"],
             "plan_id": "standard",
@@ -669,26 +763,13 @@ def test_reschedule_meet_link_and_cms_standard_price_sync(client: TestClient):
 def test_user_account_register_login_meetings_and_payments(client: TestClient):
     # Ensure no admin session cookie from prior tests is active
     client.post("/api/auth/logout")
+    client.post("/api/user/auth/logout")
 
     # Unauthenticated access is blocked
     assert client.get("/api/user/auth/me").status_code == 401
     assert client.get("/api/user/dashboard").status_code == 401
 
-    # Register with Aarav's email (who already has a confirmed booking + payment from earlier test)
-    reg_res = client.post(
-        "/api/user/auth/register",
-        json={
-            "full_name": "Aarav Patil",
-            "email": "aarav@example.com",
-            "phone": "9876543210",
-            "password": "userpass123",
-        },
-    )
-    assert reg_res.status_code == 201
-    assert reg_res.json()["user"]["email"] == "aarav@example.com"
-    user_token = reg_res.json()["access_token"]
-
-    # Duplicate registration is rejected
+    # Duplicate registration is rejected (Aarav already registered to book earlier)
     dup_res = client.post(
         "/api/user/auth/register",
         json={
@@ -700,17 +781,7 @@ def test_user_account_register_login_meetings_and_payments(client: TestClient):
     )
     assert dup_res.status_code == 409
 
-    # User token must NOT grant admin access (both via cookie and Bearer header)
-    assert client.get("/api/admin/analytics").status_code == 401
-    assert (
-        client.get("/api/admin/analytics", headers={"Authorization": f"Bearer {user_token}"}).status_code
-        == 401
-    )
-
-    # Logout and sign back in
-    assert client.post("/api/user/auth/logout").status_code == 200
-    assert client.get("/api/user/auth/me").status_code == 401
-
+    # Sign in with wrong password fails, valid password succeeds
     bad_login = client.post(
         "/api/user/auth/login",
         json={"email": "aarav@example.com", "password": "wrongpassword"},
@@ -722,6 +793,26 @@ def test_user_account_register_login_meetings_and_payments(client: TestClient):
         json={"email": "aarav@example.com", "password": "userpass123"},
     )
     assert login_res.status_code == 200
+    assert login_res.json()["user"]["email"] == "aarav@example.com"
+    user_token = login_res.json()["access_token"]
+
+    # User token must NOT grant admin access (both via cookie and Bearer header)
+    assert client.get("/api/admin/analytics").status_code == 401
+    assert (
+        client.get("/api/admin/analytics", headers={"Authorization": f"Bearer {user_token}"}).status_code
+        == 401
+    )
+
+    # Logout and verify session cleared, then sign back in
+    assert client.post("/api/user/auth/logout").status_code == 200
+    assert client.get("/api/user/auth/me").status_code == 401
+    assert (
+        client.post(
+            "/api/user/auth/login",
+            json={"email": "aarav@example.com", "password": "userpass123"},
+        ).status_code
+        == 200
+    )
 
     # Dashboard returns Aarav's meetings and Razorpay payment history
     dash_res = client.get("/api/user/dashboard")
@@ -758,8 +849,12 @@ def test_upi_qr_order_submit_and_admin_approve_reject(client: TestClient):
     assert len(slots) >= 2
 
     # 1. Create booking & UPI QR order -> submit UTR -> Admin approves & emails candidate
+    vikram_headers, _ = _user_headers(
+        client, "vikram.upi@example.com", "Vikram Desai", "9811002233", use_cookie=False
+    )
     b1 = client.post(
         "/api/bookings",
+        headers=vikram_headers,
         json={
             "slot_id": slots[0]["id"],
             "plan_id": "standard",
@@ -772,7 +867,10 @@ def test_upi_qr_order_submit_and_admin_approve_reject(client: TestClient):
         },
     ).json()
 
-    order1 = client.post(f"/api/payments/upi/create-order?booking_id={b1['id']}")
+    order1 = client.post(
+        f"/api/payments/upi/create-order?booking_id={b1['id']}",
+        headers=vikram_headers,
+    )
     assert order1.status_code == 200
     odata1 = order1.json()
     assert odata1["upi_id"] == "chanchal@okicici"
@@ -782,6 +880,7 @@ def test_upi_qr_order_submit_and_admin_approve_reject(client: TestClient):
     # Invalid short UTR rejected with 422
     bad_utr = client.post(
         "/api/payments/upi/submit",
+        headers=vikram_headers,
         json={
             "booking_id": b1["id"],
             "order_id": odata1["order_id"],
@@ -793,6 +892,7 @@ def test_upi_qr_order_submit_and_admin_approve_reject(client: TestClient):
     # Spaces are stripped and uppercased; double-click with same UTR is idempotent (200 OK)
     submit1 = client.post(
         "/api/payments/upi/submit",
+        headers=vikram_headers,
         json={
             "booking_id": b1["id"],
             "order_id": odata1["order_id"],
@@ -805,6 +905,7 @@ def test_upi_qr_order_submit_and_admin_approve_reject(client: TestClient):
 
     submit1_dup = client.post(
         "/api/payments/upi/submit",
+        headers=vikram_headers,
         json={
             "booking_id": b1["id"],
             "order_id": odata1["order_id"],
@@ -853,8 +954,12 @@ def test_upi_qr_order_submit_and_admin_approve_reject(client: TestClient):
     assert len(vikram_confirm_notifs) == 1
 
     # 2. Second booking -> duplicate UTR from booking 1 is rejected (409) -> new UTR -> Admin rejects
+    ananya_headers, _ = _user_headers(
+        client, "ananya.upi@example.com", "Ananya Rao", "9811002244", use_cookie=False
+    )
     b2 = client.post(
         "/api/bookings",
+        headers=ananya_headers,
         json={
             "slot_id": slots[1]["id"],
             "plan_id": "premium",
@@ -866,9 +971,13 @@ def test_upi_qr_order_submit_and_admin_approve_reject(client: TestClient):
             "career_problem": "Need 60-minute mock interview preparation session.",
         },
     ).json()
-    order2 = client.post(f"/api/payments/upi/create-order?booking_id={b2['id']}").json()
+    order2 = client.post(
+        f"/api/payments/upi/create-order?booking_id={b2['id']}",
+        headers=ananya_headers,
+    ).json()
     dup_utr_other = client.post(
         "/api/payments/upi/submit",
+        headers=ananya_headers,
         json={
             "booking_id": b2["id"],
             "order_id": order2["order_id"],
@@ -877,8 +986,21 @@ def test_upi_qr_order_submit_and_admin_approve_reject(client: TestClient):
     )
     assert dup_utr_other.status_code == 409
 
+    # Cross-user submit for booking 1 must be rejected (403)
+    cross_submit = client.post(
+        "/api/payments/upi/submit",
+        headers=ananya_headers,
+        json={
+            "booking_id": b1["id"],
+            "order_id": odata1["order_id"],
+            "utr_number": "435218940888",
+        },
+    )
+    assert cross_submit.status_code == 403
+
     client.post(
         "/api/payments/upi/submit",
+        headers=ananya_headers,
         json={
             "booking_id": b2["id"],
             "order_id": order2["order_id"],
@@ -897,8 +1019,12 @@ def test_upi_qr_order_submit_and_admin_approve_reject(client: TestClient):
     assert client.get(f"/api/bookings/{b2['id']}").json()["status"] == "Cancelled"
 
     # 3. Abandoned Pending hold without UTR is cleaned up after 15-min expiry
+    abhi_headers, _ = _user_headers(
+        client, "abhishek.abandoned@example.com", "Abhishek Nair", "9811002255", use_cookie=False
+    )
     b3 = client.post(
         "/api/bookings",
+        headers=abhi_headers,
         json={
             "slot_id": slots[1]["id"],
             "plan_id": "standard",
@@ -910,7 +1036,7 @@ def test_upi_qr_order_submit_and_admin_approve_reject(client: TestClient):
             "career_problem": "Testing abandoned UPI hold expiry cleanup.",
         },
     ).json()
-    client.post(f"/api/payments/upi/create-order?booking_id={b3['id']}")
+    client.post(f"/api/payments/upi/create-order?booking_id={b3['id']}", headers=abhi_headers)
 
     async def _run_cleanup():
         async with AsyncSessionLocal() as db:
@@ -924,7 +1050,7 @@ def test_upi_qr_order_submit_and_admin_approve_reject(client: TestClient):
 
     # 4. Other signed-in user gets 403; unauthenticated access gets 401
     client.post("/api/auth/logout")
-    assert client.get(f"/api/bookings/{b1['id']}").status_code == 403
+    assert client.get(f"/api/bookings/{b1['id']}", headers=ananya_headers).status_code == 403
     client.post("/api/user/auth/logout")
     assert client.get(f"/api/bookings/{b1['id']}").status_code == 401
 
@@ -951,8 +1077,14 @@ def test_admin_delete_candidate_cascades_and_frees_slot(client: TestClient):
     slot_id = slot_res.json()["id"]
 
     lead_email = "delete.lead@example.com"
+    lead_headers, lead_user = _user_headers(
+        client, lead_email, "Delete Me Lead", "9000099999", "password123", use_cookie=False
+    )
+    user_id = lead_user["id"]
+
     book_res = client.post(
         "/api/bookings",
+        headers=lead_headers,
         json={
             "slot_id": slot_id,
             "full_name": "Delete Me Lead",
@@ -967,19 +1099,6 @@ def test_admin_delete_candidate_cascades_and_frees_slot(client: TestClient):
     assert book_res.status_code == 201
     candidate_id = book_res.json()["candidate_id"]
     booking_id = book_res.json()["id"]
-
-    # Register user account linked to this candidate & mark booking confirmed/slot booked
-    reg_res = client.post(
-        "/api/user/auth/register",
-        json={
-            "full_name": "Delete Me Lead",
-            "email": lead_email,
-            "phone": "9000099999",
-            "password": "password123",
-        },
-    )
-    assert reg_res.status_code == 201
-    user_id = reg_res.json()["user"]["id"]
 
     async def _confirm_slot():
         from app.models import Booking
@@ -1006,3 +1125,141 @@ def test_admin_delete_candidate_cascades_and_frees_slot(client: TestClient):
             assert user.candidate_id is None
 
     asyncio.run(_verify_cleanup())
+
+
+def test_google_signin_and_auth_enforcement(client: TestClient):
+    import time
+
+    # Clear any cookies
+    client.post("/api/auth/logout")
+    client.post("/api/user/auth/logout")
+
+    # Public site exposes Google Sign-In config
+    site = client.get("/api/public/site").json()
+    assert site["google_auth_configured"] is True
+    assert site["google_client_id"] == "test-google-client-id.apps.googleusercontent.com"
+
+    # All booking/enquiry/payment mutations require authentication
+    assert (
+        client.post(
+            "/api/bookings",
+            json={
+                "slot_id": 1,
+                "full_name": "Guest",
+                "phone": "9999999999",
+                "email": "guest@example.com",
+                "education": "Graduate",
+                "career_problem": "Attempting guest booking without authentication.",
+            },
+        ).status_code
+        == 401
+    )
+    assert client.post("/api/payments/upi/create-order?booking_id=1").status_code == 401
+    assert (
+        client.post(
+            "/api/payments/upi/submit",
+            json={"booking_id": 1, "order_id": "UPI1", "utr_number": "123456789012"},
+        ).status_code
+        == 401
+    )
+    assert client.post("/api/payments/razorpay/create-order?booking_id=1").status_code == 401
+    assert (
+        client.post(
+            "/api/payments/razorpay/verify",
+            json={
+                "booking_id": 1,
+                "razorpay_order_id": "ord_1",
+                "razorpay_payment_id": "pay_1",
+                "razorpay_signature": "sig_1",
+            },
+        ).status_code
+        == 401
+    )
+
+    # Mock Google tokeninfo responses
+    future_exp = str(int(time.time()) + 3600)
+
+    class _FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self) -> dict:
+            return self._payload
+
+    # 1. Wrong audience rejected (401)
+    with patch(
+        "app.routers.user_portal.httpx.AsyncClient.get",
+        new=AsyncMock(
+            return_value=_FakeResp(
+                200,
+                {
+                    "aud": "other-client.apps.googleusercontent.com",
+                    "iss": "https://accounts.google.com",
+                    "email": "google.user@example.com",
+                    "email_verified": "true",
+                    "name": "Google User",
+                    "exp": future_exp,
+                },
+            )
+        ),
+    ):
+        bad_aud = client.post("/api/user/auth/google", json={"credential": "x" * 40})
+        assert bad_aud.status_code == 401
+
+    # 2. Unverified email rejected (401)
+    with patch(
+        "app.routers.user_portal.httpx.AsyncClient.get",
+        new=AsyncMock(
+            return_value=_FakeResp(
+                200,
+                {
+                    "aud": "test-google-client-id.apps.googleusercontent.com",
+                    "iss": "https://accounts.google.com",
+                    "email": "unverified@example.com",
+                    "email_verified": "false",
+                    "name": "Unverified",
+                    "exp": future_exp,
+                },
+            )
+        ),
+    ):
+        bad_ver = client.post("/api/user/auth/google", json={"credential": "y" * 40})
+        assert bad_ver.status_code == 401
+
+    # 3. Valid Google token creates user + candidate and enables enquiry with verified email
+    with patch(
+        "app.routers.user_portal.httpx.AsyncClient.get",
+        new=AsyncMock(
+            return_value=_FakeResp(
+                200,
+                {
+                    "aud": "test-google-client-id.apps.googleusercontent.com",
+                    "iss": "https://accounts.google.com",
+                    "email": "verified.google@example.com",
+                    "email_verified": "true",
+                    "name": "Verified Google User",
+                    "exp": future_exp,
+                },
+            )
+        ),
+    ):
+        ok_google = client.post("/api/user/auth/google", json={"credential": "z" * 40})
+        assert ok_google.status_code == 200
+        g_data = ok_google.json()
+        assert g_data["user"]["email"] == "verified.google@example.com"
+        assert g_data["user"]["candidate_id"] is not None
+
+    # Submitting an enquiry with a spoofed email still binds to the verified Google account email
+    enq_res = client.post(
+        "/api/public/enquiries",
+        json={
+            "full_name": "Verified Google User",
+            "phone": "9876500001",
+            "email": "spoofed@example.com",
+            "education": "Graduate",
+            "career_problem": "Need interview prep guidance after Google sign-in.",
+        },
+    )
+    assert enq_res.status_code == 201
+    assert enq_res.json()["candidate_id"] == g_data["user"]["candidate_id"]

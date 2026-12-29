@@ -24,99 +24,26 @@ from app.security import (
     get_user_restriction_error,
     hash_password,
     set_user_auth_cookie,
-    verify_password,
 )
 from app.services.slot_buffer import booking_duration_minutes, effective_end_time
 
 router = APIRouter(prefix="/api/user", tags=["user-portal"])
 
 
-@router.post("/auth/register", status_code=status.HTTP_201_CREATED)
-async def register_user(
-    payload: UserRegisterRequest,
-    response: Response,
-    db: AsyncSession = Depends(get_db),
-):
-    clean_email = payload.email.strip().lower()
-    clean_name = payload.full_name.strip()
-    clean_phone = payload.phone.strip()
-
-    existing_user = (
-        await db.execute(select(UserAccount).where(UserAccount.email == clean_email))
-    ).scalar_one_or_none()
-    if existing_user:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this email already exists. Please sign in instead.",
-        )
-
-    # Link to an existing Candidate record matching email so prior bookings & payments appear
-    candidate = (
-        await db.execute(select(Candidate).where(Candidate.email == clean_email))
-    ).scalar_one_or_none()
-
-    if not candidate:
-        candidate = Candidate(
-            full_name=clean_name,
-            phone=clean_phone,
-            email=clean_email,
-            education="",
-            career_problem="",
-            status="New",
-        )
-        db.add(candidate)
-        await db.flush()
-    elif clean_phone and not candidate.phone:
-        candidate.phone = clean_phone
-
-    user = UserAccount(
-        email=clean_email,
-        full_name=clean_name,
-        phone=clean_phone or candidate.phone,
-        password_hash=hash_password(payload.password),
-        candidate_id=candidate.id,
+@router.post("/auth/register", status_code=status.HTTP_403_FORBIDDEN)
+async def register_user(payload: UserRegisterRequest):
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Google Sign-In is required to create an account. Please continue with Google.",
     )
-    db.add(user)
-    await db.commit()
-    await db.refresh(user)
-
-    token = create_user_access_token(user.id, user.email)
-    set_user_auth_cookie(response, token)
-    return {
-        "user": UserAccountOut.model_validate(user),
-        "access_token": token,
-    }
 
 
 @router.post("/auth/login")
-async def login_user(
-    payload: UserLoginRequest,
-    response: Response,
-    db: AsyncSession = Depends(get_db),
-):
-    clean_email = payload.email.strip().lower()
-    user = (
-        await db.execute(select(UserAccount).where(UserAccount.email == clean_email))
-    ).scalar_one_or_none()
-    if not user or not verify_password(payload.password, user.password_hash):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password",
-        )
-
-    restriction_error = get_user_restriction_error(user)
-    if restriction_error:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=restriction_error,
-        )
-
-    token = create_user_access_token(user.id, user.email)
-    set_user_auth_cookie(response, token)
-    return {
-        "user": UserAccountOut.model_validate(user),
-        "access_token": token,
-    }
+async def login_user(payload: UserLoginRequest):
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Google Sign-In is required. Please continue with Google.",
+    )
 
 
 async def verify_google_id_token(credential: str) -> dict:

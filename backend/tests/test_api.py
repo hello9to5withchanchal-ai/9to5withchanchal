@@ -31,29 +31,33 @@ def _user_headers(
     email: str,
     full_name: str = "Test User",
     phone: str = "9876543210",
-    password: str = "userpass123",
+    _password: str = "userpass123",
     *,
     use_cookie: bool = False,
 ) -> tuple[dict[str, str], dict]:
-    """Register or sign in a user account and return Bearer Authorization headers + user dict."""
-    reg = client.post(
-        "/api/user/auth/register",
-        json={
-            "full_name": full_name,
-            "email": email,
-            "phone": phone,
-            "password": password,
-        },
-    )
-    if reg.status_code == 201:
-        data = reg.json()
-    else:
-        login = client.post(
-            "/api/user/auth/login",
-            json={"email": email, "password": password},
-        )
-        assert login.status_code == 200, login.text
-        data = login.json()
+    """Authenticate a user via mocked Google Sign-In and return Bearer Authorization headers + user dict."""
+    import time
+
+    class _FakeGoogleResp:
+        status_code = 200
+
+        def json(self) -> dict:
+            return {
+                "aud": "test-google-client-id.apps.googleusercontent.com",
+                "iss": "https://accounts.google.com",
+                "email": email,
+                "email_verified": "true",
+                "name": full_name,
+                "exp": str(int(time.time()) + 3600),
+            }
+
+    with patch(
+        "app.routers.user_portal.httpx.AsyncClient.get",
+        new=AsyncMock(return_value=_FakeGoogleResp()),
+    ):
+        res = client.post("/api/user/auth/google", json={"credential": f"tok_{email}" + "x" * 25})
+    assert res.status_code == 200, res.text
+    data = res.json()
     if not use_cookie:
         client.post("/api/user/auth/logout")
     return {"Authorization": f"Bearer {data['access_token']}"}, data["user"]
@@ -367,28 +371,13 @@ def test_razorpay_webhook_and_meet_room(client: TestClient):
         with client.websocket_connect(f"/ws/meet/{room_code}?client_id=anon&name=Anon&role=candidate"):
             pass
 
-    # 2. Register & sign in as a different user -> 403 forbidden
-    client.post(
-        "/api/user/auth/register",
-        json={
-            "full_name": "Intruder User",
-            "email": "intruder@example.com",
-            "phone": "9000011111",
-            "password": "password123",
-        },
-    )
+    # 2. Sign in as a different Google user -> 403 forbidden
+    _user_headers(client, "intruder@example.com", "Intruder User", "9000011111", use_cookie=True)
     assert client.get(f"/api/meet/{room_code}").status_code == 403
     client.post("/api/user/auth/logout")
 
-    # 3. Sign in as Rohan -> allowed to view room info, but tomorrow's slot is outside session window
-    rohan_login = client.post(
-        "/api/user/auth/login",
-        json={
-            "email": "rohan@example.com",
-            "password": "userpass123",
-        },
-    )
-    assert rohan_login.status_code == 200
+    # 3. Sign in as Rohan via Google -> allowed to view room info, but tomorrow's slot is outside session window
+    _user_headers(client, "rohan@example.com", "Rohan Kulkarni", "9123456789", use_cookie=True)
     room_info = client.get(f"/api/meet/{room_code}")
     assert room_info.status_code == 200
     assert room_info.json()["candidate_name"] == "Rohan Kulkarni"
@@ -769,8 +758,8 @@ def test_user_account_register_login_meetings_and_payments(client: TestClient):
     assert client.get("/api/user/auth/me").status_code == 401
     assert client.get("/api/user/dashboard").status_code == 401
 
-    # Duplicate registration is rejected (Aarav already registered to book earlier)
-    dup_res = client.post(
+    # Email/password signup & login are disabled (Google Sign-In is mandatory)
+    reg_disabled = client.post(
         "/api/user/auth/register",
         json={
             "full_name": "Aarav Patil",
@@ -779,22 +768,20 @@ def test_user_account_register_login_meetings_and_payments(client: TestClient):
             "password": "userpass123",
         },
     )
-    assert dup_res.status_code == 409
+    assert reg_disabled.status_code == 403
 
-    # Sign in with wrong password fails, valid password succeeds
-    bad_login = client.post(
-        "/api/user/auth/login",
-        json={"email": "aarav@example.com", "password": "wrongpassword"},
-    )
-    assert bad_login.status_code == 401
-
-    login_res = client.post(
+    login_disabled = client.post(
         "/api/user/auth/login",
         json={"email": "aarav@example.com", "password": "userpass123"},
     )
-    assert login_res.status_code == 200
-    assert login_res.json()["user"]["email"] == "aarav@example.com"
-    user_token = login_res.json()["access_token"]
+    assert login_disabled.status_code == 403
+
+    # Sign in as Aarav via Google Sign-In
+    aarav_headers, aarav_user = _user_headers(
+        client, "aarav@example.com", "Aarav Patil", "9876543210", use_cookie=True
+    )
+    assert aarav_user["email"] == "aarav@example.com"
+    user_token = aarav_headers["Authorization"].split(" ", 1)[1]
 
     # User token must NOT grant admin access (both via cookie and Bearer header)
     assert client.get("/api/admin/analytics").status_code == 401
@@ -803,16 +790,10 @@ def test_user_account_register_login_meetings_and_payments(client: TestClient):
         == 401
     )
 
-    # Logout and verify session cleared, then sign back in
+    # Logout and verify session cleared, then sign back in via Google
     assert client.post("/api/user/auth/logout").status_code == 200
     assert client.get("/api/user/auth/me").status_code == 401
-    assert (
-        client.post(
-            "/api/user/auth/login",
-            json={"email": "aarav@example.com", "password": "userpass123"},
-        ).status_code
-        == 200
-    )
+    _user_headers(client, "aarav@example.com", "Aarav Patil", "9876543210", use_cookie=True)
 
     # Dashboard returns Aarav's meetings and Razorpay payment history
     dash_res = client.get("/api/user/dashboard")
@@ -1312,17 +1293,28 @@ def test_admin_users_list_suspend_block_and_restore(client: TestClient):
     susp_list = client.get("/api/admin/users?status=suspended").json()
     assert any(u["id"] == target_id for u in susp_list["users"])
 
-    # Suspended user cannot call /me, login, or submit enquiry (403 with reason)
+    # Suspended user cannot call /me, Google sign-in, or submit enquiry (403 with reason)
     me_res = client.get("/api/user/auth/me", headers=target_headers)
     assert me_res.status_code == 403
     assert "suspended" in me_res.json()["detail"].lower()
     assert "Spam UTR submissions" in me_res.json()["detail"]
 
-    login_blocked = client.post(
-        "/api/user/auth/login",
-        json={"email": "restrict.me@example.com", "password": "pass1234"},
-    )
-    assert login_blocked.status_code == 403
+    class _FakeSuspGoogleResp:
+        status_code = 200
+
+        def json(self) -> dict:
+            return {
+                "aud": "test-google-client-id.apps.googleusercontent.com",
+                "iss": "https://accounts.google.com",
+                "email": "restrict.me@example.com",
+                "email_verified": "true",
+                "name": "Restrict Target",
+                "exp": str(int(time.time()) + 3600),
+            }
+
+    with patch("app.routers.user_portal.httpx.AsyncClient.get", new=AsyncMock(return_value=_FakeSuspGoogleResp())):
+        login_blocked = client.post("/api/user/auth/google", json={"credential": "s" * 40})
+        assert login_blocked.status_code == 403
 
     enq_blocked = client.post(
         "/api/public/enquiries",

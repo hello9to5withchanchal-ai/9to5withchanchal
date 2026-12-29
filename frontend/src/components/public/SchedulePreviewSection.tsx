@@ -1490,33 +1490,26 @@ export function SchedulePreviewSection({
                   )}
 
                   <div className="mx-auto max-w-sm space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--ivory)] p-4">
-                    {googleClientId && (
-                      <>
-                        <GoogleSignInButton
-                          clientId={googleClientId}
-                          text="continue_with"
-                          onSuccess={(user) => {
-                            setErrorMsg(null);
-                            onUserAuthenticated?.(user);
-                          }}
-                          onError={(msg) => setErrorMsg(msg)}
-                        />
-                        <div className="relative text-center">
-                          <div className="absolute inset-x-0 top-1/2 border-t border-[var(--border)]" />
-                          <span className="relative bg-[var(--ivory)] px-2.5 text-[11px] font-medium text-[var(--muted)]">
-                            or
-                          </span>
-                        </div>
-                      </>
+                    {googleClientId ? (
+                      <GoogleSignInButton
+                        clientId={googleClientId}
+                        text="continue_with"
+                        onSuccess={(user) => {
+                          setErrorMsg(null);
+                          onUserAuthenticated?.(user);
+                        }}
+                        onError={(msg) => setErrorMsg(msg)}
+                      />
+                    ) : (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs font-medium text-amber-900">
+                        Google Sign-In is not available right now. Please try again shortly.
+                      </div>
                     )}
 
-                    <Link
-                      to="/login?next=%2F%23schedule"
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--navy)] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[var(--navy-light)]"
-                    >
-                      Sign In / Create Account with Email
-                      <ArrowRight size={16} />
-                    </Link>
+                    <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-semibold text-emerald-800">
+                      <ShieldCheck size={13} className="text-emerald-600" />
+                      Verified Google email required
+                    </div>
 
                     <p className="text-[11px] text-[var(--muted)]">
                       Your selected plan ({activePlan.shortName} · ₹{activePlan.priceInr}) is saved

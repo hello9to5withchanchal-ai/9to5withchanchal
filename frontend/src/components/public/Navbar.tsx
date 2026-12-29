@@ -251,7 +251,7 @@ export function Navbar({ settings, currentUser, onStartBooking }: NavbarProps) {
                   <User size={15} />
                   {currentUser
                     ? `My Account (${currentUser.full_name.split(' ')[0]})`
-                    : 'Sign In / Create Account'}
+                    : 'Sign In with Google'}
                 </Link>
               </div>
             </div>

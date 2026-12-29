@@ -32,20 +32,15 @@ PART 1: USER (CANDIDATE) FLOW
   message via the Floating WhatsApp button.
 
 
-2. Mandatory User Sign Up / Sign In (`/login` or Inline Booking Gate)
---------------------------------------------------------------------
-- Signing in is **required** before saving an enquiry, booking a slot, or
-  making a payment. This ensures real emails and lets users track all bookings
-  and payments in `/account`.
-- Users can sign in via:
-  * **Continue with Google** (`POST /api/user/auth/google`): verifies the
-    Google ID token server-side (`GOOGLE_CLIENT_ID` in `backend/.env`), creates
-    or links the `UserAccount` + `Candidate` with the verified Gmail address.
-  * **Email & Password** (`/login?next=/#schedule`):
-    - **Create Account** (`POST /api/user/auth/register`): Full Name, Phone,
-      Email, Password; auto-links existing `Candidate` records matching email.
-    - **Sign In** (`POST /api/user/auth/login`): sets HTTP-only
-      `chanchal_user_token` JWT cookie (`role="user"`) + Bearer fallback.
+2. Mandatory Google Sign-In (`/login` or Inline Booking Gate)
+------------------------------------------------------------
+- **Google Sign-In is mandatory** before saving an enquiry, booking a slot, or
+  making a payment. Email/password signup and login are disabled (`403`) so
+  every user has a verified Google email.
+- **Continue with Google** (`POST /api/user/auth/google`): verifies the Google
+  ID token server-side (`GOOGLE_CLIENT_ID` in `backend/.env`), creates or links
+  the `UserAccount` + `Candidate` with the verified Gmail address, and sets the
+  HTTP-only `chanchal_user_token` JWT cookie + Bearer fallback.
 - When signed in on `/`:
   * Full Name and Phone auto-prefill, and **Email Address is locked** to the
     signed-in account email (the backend always enforces `user.email`).
@@ -62,9 +57,8 @@ PART 1: USER (CANDIDATE) FLOW
 ----------------------------------------------
 - User picks a Plan (30m ₹149 or 60m ₹249), selects an available Date & Time
   Slot, and clicks **Continue to Details & Pay**.
-- If **signed out**, the popup displays a **Sign In Required** gate (with
-  inline Google Sign-In when configured + link to `/login?next=%2F%23schedule`)
-  while preserving the selected plan & slot.
+- If **signed out**, the popup displays a **Sign In Required** gate (Google
+  Sign-In only) while preserving the selected plan & slot.
 - Once **signed in**, user fills Full Name, Phone, Education, and Career
   Problem (Email is locked to their account email), and accepts the
   Cancellation & Rescheduling Policy.

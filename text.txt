@@ -45,9 +45,12 @@ B. PLANNED (BRIEF RECEIVED 29 DEC 2026) — Career Launchpad – 30 Days (₹499
 - Auth: HTTP-only JWT cookies (`chanchal_admin_token`, `chanchal_user_token`)
   plus `Authorization: Bearer` header fallback in `frontend/src/api/client.ts`
   and `backend/app/security.py` (supports cross-origin hosting).
-- User Google Sign-In: `POST /api/user/auth/google` verifies Google ID tokens
-  via `https://oauth2.googleapis.com/tokeninfo` (`aud`, `iss`, `exp`,
-  `email_verified`) using `GOOGLE_CLIENT_ID` in `backend/.env`.
+- User Google-Only Sign-In: `POST /api/user/auth/google` verifies Google ID
+  tokens via `https://oauth2.googleapis.com/tokeninfo` (`aud`, `iss`, `exp`,
+  `email_verified`) using `GOOGLE_CLIENT_ID` in `backend/.env`. Email/password
+  user signup (`POST /api/user/auth/register`) and login
+  (`POST /api/user/auth/login`) are disabled (`403`) so every user has a
+  verified Google email. (Admin login at `/api/auth/login` is unchanged.)
 - Mandatory Sign-In Gate: All enquiries (`POST /api/public/enquiries`),
   bookings (`POST /api/bookings`), and payment endpoints (UPI QR & Razorpay
   create/verify) require a signed-in user (`get_current_user`) and enforce
@@ -168,17 +171,14 @@ Step 1 — Landing & Discovery (`/`)
     (`POST /api/public/testimonials`, hidden until Admin approves), or tap
     the Floating WhatsApp button.
 
-Step 2 — Mandatory Account Sign Up / Sign In (`/login` or inline popup)
-  - Signing in is **required** before submitting an enquiry, holding a slot,
-    or making a payment. This captures verified emails and lets every user
-    track booking & payment history.
-  - Options:
-    * **Continue with Google** (`POST /api/user/auth/google`): verifies Google
-      ID token server-side (`GOOGLE_CLIENT_ID` required), creates/links
-      `UserAccount` + `Candidate` with verified Gmail.
-    * **Email & Password** (`/login`, `POST /api/user/auth/register` or
-      `/api/user/auth/login`): supports `?next=/#schedule` redirect back to
-      the booking section after signing in.
+Step 2 — Mandatory Google Sign-In (`/login` or inline popup)
+  - **Google Sign-In is mandatory** before submitting an enquiry, holding a
+    slot, or making a payment. Email/password signup and login are disabled
+    (`403`) so every user has a verified Google email.
+  - **Continue with Google** (`POST /api/user/auth/google`): verifies Google ID
+    token server-side (`GOOGLE_CLIENT_ID`), creates/links `UserAccount` +
+    `Candidate` with verified Gmail. Existing accounts with the same email link
+    automatically; blocked/suspended users get `403`.
   - When signed in, `/` auto-prefills Full Name & Phone and **locks Email
     Address** to the signed-in account email (server enforces `user.email`).
   - Inside `/account` (`GET /api/user/dashboard`):
@@ -191,9 +191,8 @@ Step 2 — Mandatory Account Sign Up / Sign In (`/login` or inline popup)
 Step 3 — Select Plan, Slot & Submit Details (`#schedule`)
   - User selects a plan (30m ₹149 or 60m ₹249), picks an available date & time
     slot, and clicks **Continue to Details & Pay**.
-  - If signed out, the popup opens a **Sign In Required** gate (with inline
-    Google Sign-In + link to `/login?next=%2F%23schedule`) while keeping the
-    selected plan & slot intact.
+  - If signed out, the popup opens a **Sign In Required** gate (Google Sign-In
+    only) while keeping the selected plan & slot intact.
   - Once signed in, user enters Full Name, Phone, Education, Career Problem
     (Email is read-only / verified from account), and accepts the Cancellation
     & Rescheduling Policy.
@@ -382,7 +381,9 @@ Step 6 — 30-Day Program Delivery (Off-Site / Cohort)
     enquiries / abandoned bookings within the last 24 hours after
     `UNPAID_REMINDER_DELAY_SECONDS` (skips candidates with submitted UTRs).
 - `backend/app/services/notification_service.py`:
-  * Sends email via Resend API (`RESEND_API_KEY`) or SMTP fallback, plus
+  * Sends email with priority fallback: **Google Apps Script HTTPS Relay**
+    (`APPS_SCRIPT_EMAIL_URL` + `APPS_SCRIPT_EMAIL_SECRET`, works on Render Free
+    port `443`) -> **Resend API** (`RESEND_API_KEY`) -> **SMTP** fallback, plus
     optional Meta WhatsApp Cloud API messages.
   * Logs delivery statuses (`sent`, `failed`, `skipped_*`) to
     `NotificationLog` and records structured failure logs.
@@ -431,16 +432,17 @@ Step 6 — 30-Day Program Delivery (Off-Site / Cohort)
 10. Verification Status (Last Checked: 29 Dec 2026)
 ---------------------------------------------------
 - Backend tests (`cd backend && .venv/bin/pytest -q`):
-  * 13 passed, 2 warnings (`StarletteDeprecationWarning` on `httpx`/TestClient
+  * 15 passed, 2 warnings (`StarletteDeprecationWarning` on `httpx`/TestClient
     and `HTTP_422_UNPROCESSABLE_ENTITY`).
-  * Covers health/public bundle, mandatory sign-in (`401` anonymous, `403`
-    cross-user) across enquiries/bookings/payments, Google Sign-In ID token
-    verification (`aud`, `email_verified`, valid flow + spoofed-email binding),
-    Admin Users list/suspend/block/restore (incl. Google login & expiry),
-    booking conflicts, Razorpay verification & webhook, Meet room cookie +
-    Bearer/WS `?token=` access, Rs. 149/249 plans, 30-min buffer gap, unpaid
-    reminders, reschedule/CMS sync, user portal, CRM delete cascade, and UPI QR
-    + admin approve/reject/cleanup.
+  * Covers health/public bundle, Google-only user auth (`403` on email/password
+    register & login), mandatory sign-in (`401` anonymous, `403` cross-user)
+    across enquiries/bookings/payments, Google Sign-In ID token verification
+    (`aud`, `email_verified`, valid flow + spoofed-email binding), Admin Users
+    list/suspend/block/restore/delete, Apps Script HTTPS email relay + Resend
+    to SMTP fallback, booking conflicts, Razorpay verification & webhook, Meet
+    room cookie + Bearer/WS `?token=` access, Rs. 149/249 plans, 30-min buffer
+    gap, unpaid reminders, reschedule/CMS sync, user portal, CRM delete cascade,
+    and UPI QR + admin approve/reject/cleanup.
 - Frontend type check & build (`cd frontend && npm run lint && npm run build`):
   * Passed with 0 errors (Vite production bundle built cleanly).
 

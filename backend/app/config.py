@@ -43,7 +43,9 @@ class Settings(BaseSettings):
     RAZORPAY_KEY_SECRET: str = ""
     RAZORPAY_WEBHOOK_SECRET: str = ""
 
-    # Email notifications (Resend or SMTP)
+    # Email notifications (Google Apps Script relay, Resend API, or SMTP)
+    APPS_SCRIPT_EMAIL_URL: str = ""
+    APPS_SCRIPT_EMAIL_SECRET: str = ""
     RESEND_API_KEY: str = ""
     EMAIL_FROM: str = "9to5withChanchal <onboarding@resend.dev>"
     ADMIN_NOTIFICATION_EMAIL: str = ""

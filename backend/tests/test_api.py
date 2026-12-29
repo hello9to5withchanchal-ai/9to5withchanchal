@@ -1421,6 +1421,7 @@ def test_send_email_falls_back_from_resend_to_smtp():
             smtp_calls.append((to_email, subject, body))
 
         with (
+            patch.object(app_settings, "APPS_SCRIPT_EMAIL_URL", ""),
             patch.object(app_settings, "RESEND_API_KEY", "re_test_key"),
             patch.object(app_settings, "SMTP_HOST", "smtp.gmail.com"),
             patch("app.services.notification_service._send_smtp_sync", side_effect=_fake_smtp),
@@ -1447,5 +1448,66 @@ def test_send_email_falls_back_from_resend_to_smtp():
                 )
             assert status_ok == "sent"
             assert len(smtp_calls) == 1
+
+    asyncio.run(_run())
+
+
+def test_send_email_apps_script_relay():
+    from app.config import settings as app_settings
+    from app.services.notification_service import send_email
+
+    class _FakeResp:
+        def __init__(self, status_code: int, payload: dict, text: str = ""):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = text or str(payload)
+
+        def json(self) -> dict:
+            return self._payload
+
+    async def _run():
+        captured: list[dict] = []
+
+        async def _fake_post(self, url: str, json: dict | None = None, **_kwargs):
+            captured.append({"url": url, "json": json})
+            return _FakeResp(200, {"ok": True})
+
+        with (
+            patch.object(
+                app_settings,
+                "APPS_SCRIPT_EMAIL_URL",
+                "https://script.google.com/macros/s/test-id/exec",
+            ),
+            patch.object(app_settings, "APPS_SCRIPT_EMAIL_SECRET", "top-secret-123"),
+            patch.object(app_settings, "RESEND_API_KEY", ""),
+            patch.object(app_settings, "SMTP_HOST", ""),
+            patch("app.services.notification_service.httpx.AsyncClient.post", new=_fake_post),
+        ):
+            status_ok = await send_email("user@example.com", "Confirmed!", "See you soon.")
+            assert status_ok == "sent"
+            assert len(captured) == 1
+            assert captured[0]["url"] == "https://script.google.com/macros/s/test-id/exec"
+            assert captured[0]["json"]["secret"] == "top-secret-123"
+            assert captured[0]["json"]["to"] == "user@example.com"
+            assert captured[0]["json"]["subject"] == "Confirmed!"
+            assert captured[0]["json"]["body"] == "See you soon."
+
+        # Rejected JSON payload returns failed:apps_script
+        with (
+            patch.object(
+                app_settings,
+                "APPS_SCRIPT_EMAIL_URL",
+                "https://script.google.com/macros/s/test-id/exec",
+            ),
+            patch.object(app_settings, "APPS_SCRIPT_EMAIL_SECRET", "wrong-secret"),
+            patch.object(app_settings, "RESEND_API_KEY", ""),
+            patch.object(app_settings, "SMTP_HOST", ""),
+            patch(
+                "app.services.notification_service.httpx.AsyncClient.post",
+                new=AsyncMock(return_value=_FakeResp(200, {"ok": False, "error": "unauthorized"})),
+            ),
+        ):
+            status_bad = await send_email("user@example.com", "Confirmed!", "See you soon.")
+            assert status_bad == "failed:apps_script"
 
     asyncio.run(_run())

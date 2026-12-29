@@ -34,6 +34,11 @@ def _send_smtp_sync(to_email: str, subject: str, body: str) -> None:
         server.send_message(msg)
 
 
+def _resolve_sender_name() -> str:
+    display_name, _ = parseaddr(settings.EMAIL_FROM or "")
+    return (display_name or "9to5withChanchal").strip()
+
+
 async def send_email(to_email: str, subject: str, body: str) -> str:
     if not to_email:
         return "skipped_no_recipient"
@@ -41,7 +46,55 @@ async def send_email(to_email: str, subject: str, body: str) -> str:
         logger.warning("Skipping email notification: invalid recipient '%s'", to_email)
         return "skipped_invalid_recipient"
 
-    resend_status: str | None = None
+    last_error: str | None = None
+
+    # 1. Google Apps Script HTTPS relay (works on Render Free, sends from your Gmail)
+    if settings.APPS_SCRIPT_EMAIL_URL.strip():
+        try:
+            async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+                resp = await client.post(
+                    settings.APPS_SCRIPT_EMAIL_URL.strip(),
+                    json={
+                        "secret": settings.APPS_SCRIPT_EMAIL_SECRET.strip(),
+                        "to": to_email,
+                        "subject": subject,
+                        "body": body,
+                        "senderName": _resolve_sender_name(),
+                    },
+                )
+            if resp.status_code == 200:
+                try:
+                    data = resp.json()
+                except ValueError:
+                    data = None
+                if isinstance(data, dict) and data.get("ok") is True:
+                    return "sent"
+                last_error = "failed:apps_script"
+                logger.error(
+                    "Apps Script email rejected for %s: %s",
+                    to_email,
+                    resp.text[:300],
+                )
+            else:
+                last_error = f"failed:{resp.status_code}"
+                logger.error(
+                    "Apps Script email failed (%s) for %s: %s",
+                    resp.status_code,
+                    to_email,
+                    resp.text[:300],
+                )
+        except Exception:
+            last_error = "failed"
+            logger.exception("Apps Script email exception for %s", to_email)
+
+        if settings.RESEND_API_KEY or settings.SMTP_HOST:
+            logger.warning(
+                "Falling back from Apps Script for %s after result: %s",
+                to_email,
+                last_error,
+            )
+
+    # 2. Resend HTTPS API
     if settings.RESEND_API_KEY:
         try:
             async with httpx.AsyncClient(timeout=12.0) as client:
@@ -57,7 +110,7 @@ async def send_email(to_email: str, subject: str, body: str) -> str:
                 )
             if resp.status_code in (200, 201):
                 return "sent"
-            resend_status = f"failed:{resp.status_code}"
+            last_error = f"failed:{resp.status_code}"
             logger.error(
                 "Resend email failed (%s) for %s: %s",
                 resp.status_code,
@@ -65,7 +118,7 @@ async def send_email(to_email: str, subject: str, body: str) -> str:
                 resp.text[:300],
             )
         except Exception:
-            resend_status = "failed"
+            last_error = "failed"
             logger.exception("Resend email exception for %s", to_email)
 
         if settings.SMTP_HOST:
@@ -74,9 +127,10 @@ async def send_email(to_email: str, subject: str, body: str) -> str:
                 settings.SMTP_HOST,
                 settings.SMTP_PORT,
                 to_email,
-                resend_status,
+                last_error,
             )
 
+    # 3. Direct SMTP fallback
     if settings.SMTP_HOST:
         try:
             await asyncio.to_thread(_send_smtp_sync, to_email, subject, body)
@@ -90,7 +144,7 @@ async def send_email(to_email: str, subject: str, body: str) -> str:
             )
             return "failed"
 
-    return resend_status or "skipped_unconfigured"
+    return last_error or "skipped_unconfigured"
 
 
 async def send_whatsapp_message(to_phone: str, message_text: str) -> str:

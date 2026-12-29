@@ -1,5 +1,6 @@
 import asyncio
 from email.message import EmailMessage
+from email.utils import parseaddr, formataddr
 import logging
 import smtplib
 import httpx
@@ -10,9 +11,18 @@ from app.models import NotificationLog
 logger = logging.getLogger(__name__)
 
 
+def _resolve_smtp_from_header() -> str:
+    display_name, from_addr = parseaddr(settings.EMAIL_FROM or "")
+    smtp_user = (settings.SMTP_USER or "").strip()
+    # Avoid Gmail/SMTP rejecting Resend's onboarding@resend.dev sender address
+    if smtp_user and (not from_addr or from_addr.lower() == "onboarding@resend.dev"):
+        return formataddr((display_name or "9to5withChanchal", smtp_user))
+    return settings.EMAIL_FROM or smtp_user
+
+
 def _send_smtp_sync(to_email: str, subject: str, body: str) -> None:
     msg = EmailMessage()
-    msg["From"] = settings.EMAIL_FROM
+    msg["From"] = _resolve_smtp_from_header()
     msg["To"] = to_email
     msg["Subject"] = subject
     msg.set_content(body)
@@ -31,6 +41,7 @@ async def send_email(to_email: str, subject: str, body: str) -> str:
         logger.warning("Skipping email notification: invalid recipient '%s'", to_email)
         return "skipped_invalid_recipient"
 
+    resend_status: str | None = None
     if settings.RESEND_API_KEY:
         try:
             async with httpx.AsyncClient(timeout=12.0) as client:
@@ -46,16 +57,25 @@ async def send_email(to_email: str, subject: str, body: str) -> str:
                 )
             if resp.status_code in (200, 201):
                 return "sent"
+            resend_status = f"failed:{resp.status_code}"
             logger.error(
                 "Resend email failed (%s) for %s: %s",
                 resp.status_code,
                 to_email,
                 resp.text[:300],
             )
-            return f"failed:{resp.status_code}"
         except Exception:
+            resend_status = "failed"
             logger.exception("Resend email exception for %s", to_email)
-            return "failed"
+
+        if settings.SMTP_HOST:
+            logger.warning(
+                "Falling back to SMTP (%s:%s) for %s after Resend result: %s",
+                settings.SMTP_HOST,
+                settings.SMTP_PORT,
+                to_email,
+                resend_status,
+            )
 
     if settings.SMTP_HOST:
         try:
@@ -70,7 +90,7 @@ async def send_email(to_email: str, subject: str, body: str) -> str:
             )
             return "failed"
 
-    return "skipped_unconfigured"
+    return resend_status or "skipped_unconfigured"
 
 
 async def send_whatsapp_message(to_phone: str, message_text: str) -> str:

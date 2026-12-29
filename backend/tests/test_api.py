@@ -1392,3 +1392,60 @@ def test_admin_users_list_suspend_block_and_restore(client: TestClient):
 
     asyncio.run(_expire_suspension())
     assert client.get("/api/user/auth/me", headers=target_headers).status_code == 200
+
+    # Delete user account -> removed from list & existing token becomes invalid (401)
+    del_user = client.delete(f"/api/admin/users/{target_id}")
+    assert del_user.status_code == 200
+    assert del_user.json() == {"deleted": True, "id": target_id}
+    assert client.delete(f"/api/admin/users/{target_id}").status_code == 404
+    assert client.get("/api/user/auth/me", headers=target_headers).status_code == 401
+    assert len(client.get("/api/admin/users?q=restrict.me").json()["users"]) == 0
+
+
+def test_send_email_falls_back_from_resend_to_smtp():
+    from app.config import settings as app_settings
+    from app.services.notification_service import send_email
+
+    class _FakeResendFail:
+        status_code = 403
+        text = "The gmail.com domain is not verified"
+
+    class _FakeResendOk:
+        status_code = 200
+        text = '{"id":"re_123"}'
+
+    async def _run():
+        smtp_calls: list[tuple[str, str, str]] = []
+
+        def _fake_smtp(to_email: str, subject: str, body: str) -> None:
+            smtp_calls.append((to_email, subject, body))
+
+        with (
+            patch.object(app_settings, "RESEND_API_KEY", "re_test_key"),
+            patch.object(app_settings, "SMTP_HOST", "smtp.gmail.com"),
+            patch("app.services.notification_service._send_smtp_sync", side_effect=_fake_smtp),
+        ):
+            # 1. Resend 403 -> falls back to SMTP and succeeds
+            with patch(
+                "app.services.notification_service.httpx.AsyncClient.post",
+                new=AsyncMock(return_value=_FakeResendFail()),
+            ):
+                status_failover = await send_email(
+                    "candidate@example.com", "Booking Confirmed", "Your session is confirmed."
+                )
+            assert status_failover == "sent"
+            assert len(smtp_calls) == 1
+            assert smtp_calls[0][0] == "candidate@example.com"
+
+            # 2. Resend 200 -> sends via Resend without calling SMTP
+            with patch(
+                "app.services.notification_service.httpx.AsyncClient.post",
+                new=AsyncMock(return_value=_FakeResendOk()),
+            ):
+                status_ok = await send_email(
+                    "candidate@example.com", "Booking Confirmed", "Your session is confirmed."
+                )
+            assert status_ok == "sent"
+            assert len(smtp_calls) == 1
+
+    asyncio.run(_run())

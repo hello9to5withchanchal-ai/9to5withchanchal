@@ -1250,3 +1250,16 @@ async def update_user_access(
         payments_by_cid=payments_by_cid,
         paid_total_by_cid=paid_total_by_cid,
     )
+
+
+@router.delete("/users/{user_id}")
+async def delete_user_account(user_id: int, db: AsyncSession = Depends(get_db)):
+    user = (
+        await db.execute(select(UserAccount).where(UserAccount.id == user_id))
+    ).scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404, detail="User account not found")
+
+    await db.delete(user)
+    await db.commit()
+    return {"deleted": True, "id": user_id}

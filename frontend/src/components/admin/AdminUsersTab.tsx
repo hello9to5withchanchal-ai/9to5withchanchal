@@ -7,6 +7,7 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   X,
 } from 'lucide-react';
 import { apiRequest } from '../../api/client';
@@ -116,6 +117,26 @@ export function AdminUsersTab() {
       await loadUsers();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to restore user account.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDelete = async (user: AdminUserAccount) => {
+    const confirmed = window.confirm(
+      `Delete user account for ${user.full_name} (${user.email})?\n\nThis immediately removes their login account and signs them out. Linked booking & payment records are kept for accounting (you can delete leads/bookings from Candidate CRM).`
+    );
+    if (!confirmed) return;
+
+    setSubmitting(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      await apiRequest(`/api/admin/users/${user.id}`, { method: 'DELETE' });
+      setSuccessMsg(`Deleted user account for ${user.full_name} (${user.email}).`);
+      await loadUsers();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to delete user account.');
     } finally {
       setSubmitting(false);
     }
@@ -369,6 +390,15 @@ export function AdminUsersTab() {
                               <ShieldCheck size={12} /> Restore
                             </button>
                           )}
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => void handleDelete(u)}
+                            title="Delete user account"
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-red-700 transition hover:bg-red-50 disabled:opacity-50"
+                          >
+                            <Trash2 size={12} /> Delete
+                          </button>
                         </div>
                       </td>
                     </tr>

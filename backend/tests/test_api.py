@@ -1524,3 +1524,90 @@ def test_admin_delete_and_clear_notifications(client: TestClient):
     assert clear_res.status_code == 200
     assert clear_res.json()["deleted"] >= 1
     assert client.get("/api/admin/notifications").json()["notifications"] == []
+
+
+def test_admin_add_lead_duplicate_check_and_reminder(client: TestClient):
+    from app.database import AsyncSessionLocal
+    from app.services.reminder_service import process_unpaid_reminders
+
+    lead_payload = {
+        "full_name": "Riya Sharma",
+        "phone": "9876501234",
+        "email": "riya.adminlead@example.com",
+        "education": "Graduate",
+        "career_problem": "Looking for resume review and guidance for analyst roles.",
+        "service_interest": "Standard Career Pack",
+        "source": "whatsapp",
+        "status": "New",
+        "session_notes": "Reached out via WhatsApp status reply.",
+    }
+
+    # Unauthenticated admin route blocked
+    client.post("/api/auth/logout")
+    assert client.post("/api/admin/candidates", json=lead_payload).status_code == 401
+
+    assert client.post("/api/auth/login", json={"email": "chanchal", "password": "admin"}).status_code == 200
+
+    before_enquiries = client.get("/api/admin/analytics").json()["cards"]["total_enquiries"]
+
+    # Create lead succeeds
+    create_res = client.post("/api/admin/candidates", json=lead_payload)
+    assert create_res.status_code == 201, create_res.text
+    created = create_res.json()
+    assert created["full_name"] == "Riya Sharma"
+    assert created["email"] == "riya.adminlead@example.com"
+    assert created["status"] == "New"
+    assert created["session_notes"] == "Reached out via WhatsApp status reply."
+
+    # Linked enquiry created and counted in analytics
+    after_enquiries = client.get("/api/admin/analytics").json()["cards"]["total_enquiries"]
+    assert after_enquiries == before_enquiries + 1
+
+    detail = client.get(f"/api/admin/candidates/{created['id']}").json()
+    assert len(detail["enquiries"]) == 1
+    assert detail["enquiries"][0]["source"] == "whatsapp"
+    assert detail["enquiries"][0]["service_interest"] == "Standard Career Pack"
+
+    # Duplicate email (case-insensitive) rejected with 409
+    dup_email = dict(lead_payload, email="RIYA.ADMINLEAD@example.com", phone="9111122222")
+    dup_email_res = client.post("/api/admin/candidates", json=dup_email)
+    assert dup_email_res.status_code == 409
+    assert "email" in dup_email_res.json()["detail"].lower()
+
+    # Duplicate phone (different formatting / +91 prefix) rejected with 409
+    dup_phone = dict(lead_payload, email="other.riya@example.com", phone="+91 98765 01234")
+    dup_phone_res = client.post("/api/admin/candidates", json=dup_phone)
+    assert dup_phone_res.status_code == 409
+    assert "phone" in dup_phone_res.json()["detail"].lower()
+
+    # Whitespace-only required fields rejected
+    ws_payload = dict(
+        lead_payload,
+        email="valid.ws@example.com",
+        phone="9222233333",
+        full_name="   ",
+    )
+    assert client.post("/api/admin/candidates", json=ws_payload).status_code == 400
+
+    # Invalid status rejected
+    bad_status = dict(
+        lead_payload,
+        email="valid.status@example.com",
+        phone="9333344444",
+        status="Unknown",
+    )
+    assert client.post("/api/admin/candidates", json=bad_status).status_code == 400
+
+    # Automated unpaid booking reminder email triggers for admin-added lead
+    now = datetime.now(timezone.utc)
+    mock_send = AsyncMock(return_value="sent")
+
+    async def _run_reminder():
+        with patch("app.services.reminder_service.send_email", new=mock_send):
+            async with AsyncSessionLocal() as db:
+                sent_count = await process_unpaid_reminders(db, now=now + timedelta(seconds=15))
+                assert sent_count >= 1
+                recipients = [call.args[0] for call in mock_send.await_args_list]
+                assert "riya.adminlead@example.com" in recipients
+
+    asyncio.run(_run_reminder())

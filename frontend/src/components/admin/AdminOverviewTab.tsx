@@ -33,36 +33,48 @@ export function AdminOverviewTab({ analytics, onNavigateTab }: AdminOverviewTabP
     {
       label: 'Total Enquiries',
       value: analytics.cards.total_enquiries,
+      targetTab: 'candidates',
+      hint: 'View Candidate CRM →',
       icon: MessageSquare,
       accent: 'bg-[var(--lavender-light)] text-[var(--purple)]',
     },
     {
       label: 'Total Bookings',
       value: analytics.cards.total_bookings,
+      targetTab: 'bookings',
+      hint: 'View Bookings & Calendar →',
       icon: CalendarCheck,
       accent: 'bg-emerald-50 text-emerald-700',
     },
     {
       label: "Today's Sessions",
       value: analytics.cards.today_sessions,
+      targetTab: 'bookings',
+      hint: "Open Today's Schedule →",
       icon: CalendarClock,
       accent: 'bg-indigo-50 text-indigo-700',
     },
     {
       label: 'Upcoming Sessions',
       value: analytics.cards.upcoming_sessions,
+      targetTab: 'bookings',
+      hint: 'Manage Upcoming Slots →',
       icon: Users,
       accent: 'bg-purple-50 text-purple-700',
     },
     {
       label: 'Pending Follow-ups',
       value: analytics.cards.pending_followups,
+      targetTab: 'candidates',
+      hint: 'Follow up in CRM →',
       icon: BellRing,
       accent: 'bg-amber-50 text-amber-700',
     },
     {
       label: 'Total Revenue',
       value: `₹${analytics.cards.total_revenue.toLocaleString('en-IN')}`,
+      targetTab: 'payments',
+      hint: 'View Payments & Revenue →',
       icon: IndianRupee,
       accent: 'bg-emerald-50 text-emerald-700',
     },
@@ -75,20 +87,27 @@ export function AdminOverviewTab({ analytics, onNavigateTab }: AdminOverviewTabP
         {statCards.map((card) => {
           const Icon = card.icon;
           return (
-            <div
+            <button
               key={card.label}
-              className="flex items-center justify-between rounded-2xl border border-[var(--border)] bg-white p-5 shadow-[0_4px_20px_rgba(50,29,72,0.03)]"
+              type="button"
+              onClick={() => onNavigateTab(card.targetTab)}
+              className="group flex w-full cursor-pointer items-center justify-between rounded-2xl border border-[var(--border)] bg-white p-5 text-left shadow-[0_4px_20px_rgba(50,29,72,0.03)] transition hover:-translate-y-0.5 hover:border-[var(--purple-light)] hover:shadow-[0_10px_28px_rgba(50,29,72,0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--purple-light)]"
             >
               <div>
                 <div className="text-xs font-semibold text-[var(--muted)]">{card.label}</div>
                 <div className="mt-1 text-2xl font-extrabold text-[var(--purple)]">
                   {card.value}
                 </div>
+                <div className="mt-1.5 text-[11px] font-semibold text-[var(--purple-light)] opacity-80 transition group-hover:opacity-100 group-hover:underline">
+                  {card.hint}
+                </div>
               </div>
-              <div className={`grid h-12 w-12 place-items-center rounded-2xl ${card.accent}`}>
+              <div
+                className={`grid h-12 w-12 shrink-0 place-items-center rounded-2xl transition group-hover:scale-105 ${card.accent}`}
+              >
                 <Icon size={22} />
               </div>
-            </div>
+            </button>
           );
         })}
       </div>

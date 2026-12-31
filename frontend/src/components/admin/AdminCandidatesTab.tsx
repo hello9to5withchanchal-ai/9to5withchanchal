@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { MessageCircle, Search, Trash2, Video, X } from 'lucide-react';
+import { MessageCircle, Plus, Search, Trash2, Video, X } from 'lucide-react';
 import { apiRequest } from '../../api/client';
 import { Booking, Candidate, Payment } from '../../types';
 
@@ -20,6 +20,28 @@ interface CandidateDetailResponse {
 
 const STATUSES = ['New', 'Contacted', 'Interested', 'Booked', 'Not Interested'];
 
+const LEAD_SOURCES = [
+  { value: 'admin_manual', label: 'Manual Entry' },
+  { value: 'whatsapp', label: 'WhatsApp' },
+  { value: 'instagram_dm', label: 'Instagram DM' },
+  { value: 'phone_call', label: 'Phone Call' },
+  { value: 'referral', label: 'Referral' },
+];
+
+const EMPTY_ADD_FORM = {
+  full_name: '',
+  phone: '',
+  email: '',
+  education: '',
+  career_problem: '',
+  service_interest: 'One-to-One Live Career Guidance',
+  source: 'admin_manual',
+  status: 'New',
+  follow_up_at: '',
+  follow_up_done: false,
+  session_notes: '',
+};
+
 export function AdminCandidatesTab({ globalSearch }: { globalSearch: string }) {
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [search, setSearch] = useState('');
@@ -33,6 +55,12 @@ export function AdminCandidatesTab({ globalSearch }: { globalSearch: string }) {
   const [editFollowUpDone, setEditFollowUpDone] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [addForm, setAddForm] = useState(EMPTY_ADD_FORM);
+  const [addSaving, setAddSaving] = useState(false);
+  const [addError, setAddError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
 
   const effectiveQuery = search || globalSearch;
 
@@ -109,6 +137,82 @@ export function AdminCandidatesTab({ globalSearch }: { globalSearch: string }) {
     }
   };
 
+  const openAddModal = () => {
+    setAddForm(EMPTY_ADD_FORM);
+    setAddError('');
+    setShowAddModal(true);
+  };
+
+  const closeAddModal = () => {
+    if (addSaving) return;
+    setShowAddModal(false);
+    setAddError('');
+  };
+
+  const handleAddLead = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAddError('');
+
+    const fullName = addForm.full_name.trim();
+    const phone = addForm.phone.trim();
+    const email = addForm.email.trim();
+    const education = addForm.education.trim();
+    const careerProblem = addForm.career_problem.trim();
+
+    if (fullName.length < 2) {
+      setAddError('Full name must be at least 2 characters.');
+      return;
+    }
+    if (phone.length < 8) {
+      setAddError('Phone number must be at least 8 characters.');
+      return;
+    }
+    if (!email || !email.includes('@')) {
+      setAddError('Please enter a valid email address.');
+      return;
+    }
+    if (education.length < 2) {
+      setAddError('Qualification must be at least 2 characters.');
+      return;
+    }
+    if (careerProblem.length < 10) {
+      setAddError('Career concern must be at least 10 characters.');
+      return;
+    }
+
+    setAddSaving(true);
+    try {
+      const created = await apiRequest<Candidate>('/api/admin/candidates', {
+        method: 'POST',
+        body: JSON.stringify({
+          full_name: fullName,
+          phone,
+          email,
+          education,
+          career_problem: careerProblem,
+          service_interest: addForm.service_interest.trim() || 'One-to-One Live Career Guidance',
+          source: addForm.source,
+          status: addForm.status,
+          follow_up_at: addForm.follow_up_at
+            ? new Date(addForm.follow_up_at).toISOString()
+            : null,
+          follow_up_done: addForm.follow_up_done,
+          session_notes: addForm.session_notes.trim(),
+        }),
+      });
+      setShowAddModal(false);
+      setAddForm(EMPTY_ADD_FORM);
+      setSuccessMsg(
+        `Lead "${created.full_name}" added successfully and recorded as an enquiry.`
+      );
+      await loadCandidates();
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : 'Unable to add lead.');
+    } finally {
+      setAddSaving(false);
+    }
+  };
+
   const buildWhatsappHref = (c: Candidate) => {
     const digits = c.phone.replace(/\D/g, '');
     const formatted = digits.length === 10 ? `91${digits}` : digits;
@@ -119,6 +223,21 @@ export function AdminCandidatesTab({ globalSearch }: { globalSearch: string }) {
 
   return (
     <div className="space-y-5">
+      {/* Success Feedback */}
+      {successMsg && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
+          <span>{successMsg}</span>
+          <button
+            type="button"
+            onClick={() => setSuccessMsg('')}
+            className="cursor-pointer rounded-full p-1 text-emerald-700 hover:bg-emerald-100"
+            aria-label="Dismiss message"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       {/* Filters */}
       <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border)] bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative flex-1">
@@ -135,18 +254,28 @@ export function AdminCandidatesTab({ globalSearch }: { globalSearch: string }) {
           />
         </div>
 
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="rounded-xl border border-[#e8ddec] bg-[var(--cream)] px-3.5 py-2.5 text-xs font-semibold text-[var(--purple)] outline-none"
-        >
-          <option value="">All Lead Statuses</option>
-          {STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
+        <div className="flex items-center gap-2">
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="rounded-xl border border-[#e8ddec] bg-[var(--cream)] px-3.5 py-2.5 text-xs font-semibold text-[var(--purple)] outline-none"
+          >
+            <option value="">All Lead Statuses</option>
+            {STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--purple)] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[var(--purple-light)]"
+          >
+            <Plus size={15} /> Add Lead
+          </button>
+        </div>
       </div>
 
       {/* Table */}
@@ -241,6 +370,225 @@ export function AdminCandidatesTab({ globalSearch }: { globalSearch: string }) {
           </table>
         </div>
       </div>
+
+      {/* Add Lead Modal */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-start justify-between border-b border-[var(--border)] pb-3">
+              <div>
+                <div className="text-[11px] font-extrabold uppercase tracking-widest text-[var(--purple-light)]">
+                  CANDIDATE CRM
+                </div>
+                <h3 className="font-display text-2xl font-bold text-[var(--purple)]">
+                  Add New Lead
+                </h3>
+                <p className="mt-0.5 text-xs text-[var(--muted)]">
+                  Creates a CRM lead and enquiry record. Automated booking reminder email is sent
+                  unless status is Booked or Not Interested.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeAddModal}
+                disabled={addSaving}
+                className="cursor-pointer rounded-full p-2 text-[var(--muted)] hover:bg-[var(--cream)]"
+                aria-label="Close modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddLead} className="space-y-4 text-xs">
+              {addError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 font-semibold text-red-700">
+                  {addError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-bold text-[var(--purple)]">
+                    Full Name <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={150}
+                    value={addForm.full_name}
+                    onChange={(e) => setAddForm({ ...addForm, full_name: e.target.value })}
+                    placeholder="e.g. Riya Sharma"
+                    className="w-full rounded-lg border border-[#e8ddec] bg-[var(--cream)] px-3 py-2 outline-none focus:border-[var(--purple-light)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-[var(--purple)]">
+                    Phone <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    minLength={8}
+                    maxLength={30}
+                    value={addForm.phone}
+                    onChange={(e) => setAddForm({ ...addForm, phone: e.target.value })}
+                    placeholder="e.g. 9876543210"
+                    className="w-full rounded-lg border border-[#e8ddec] bg-[var(--cream)] px-3 py-2 outline-none focus:border-[var(--purple-light)]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-bold text-[var(--purple)]">
+                    Email <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={addForm.email}
+                    onChange={(e) => setAddForm({ ...addForm, email: e.target.value })}
+                    placeholder="e.g. riya@example.com"
+                    className="w-full rounded-lg border border-[#e8ddec] bg-[var(--cream)] px-3 py-2 outline-none focus:border-[var(--purple-light)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-[var(--purple)]">
+                    Qualification / Education <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={120}
+                    value={addForm.education}
+                    onChange={(e) => setAddForm({ ...addForm, education: e.target.value })}
+                    placeholder="e.g. Graduate, Working Professional"
+                    className="w-full rounded-lg border border-[#e8ddec] bg-[var(--cream)] px-3 py-2 outline-none focus:border-[var(--purple-light)]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-bold text-[var(--purple)]">
+                  Career Concern <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  minLength={10}
+                  maxLength={3000}
+                  value={addForm.career_problem}
+                  onChange={(e) => setAddForm({ ...addForm, career_problem: e.target.value })}
+                  placeholder="Describe the candidate's career goal or problem (min 10 characters)..."
+                  className="w-full rounded-lg border border-[#e8ddec] bg-[var(--cream)] p-3 outline-none focus:border-[var(--purple-light)]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-bold text-[var(--purple)]">
+                    Service Interest
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    value={addForm.service_interest}
+                    onChange={(e) => setAddForm({ ...addForm, service_interest: e.target.value })}
+                    placeholder="One-to-One Live Career Guidance"
+                    className="w-full rounded-lg border border-[#e8ddec] bg-[var(--cream)] px-3 py-2 outline-none focus:border-[var(--purple-light)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-[var(--purple)]">Lead Source</label>
+                  <select
+                    value={addForm.source}
+                    onChange={(e) => setAddForm({ ...addForm, source: e.target.value })}
+                    className="w-full rounded-lg border border-[#e8ddec] bg-[var(--cream)] px-3 py-2 outline-none"
+                  >
+                    {LEAD_SOURCES.map((src) => (
+                      <option key={src.value} value={src.value}>
+                        {src.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-bold text-[var(--purple)]">Lead Status</label>
+                  <select
+                    value={addForm.status}
+                    onChange={(e) => setAddForm({ ...addForm, status: e.target.value })}
+                    className="w-full rounded-lg border border-[#e8ddec] bg-[var(--cream)] px-3 py-2 outline-none"
+                  >
+                    {STATUSES.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-[var(--purple)]">
+                    Follow-up Reminder
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={addForm.follow_up_at}
+                    onChange={(e) => setAddForm({ ...addForm, follow_up_at: e.target.value })}
+                    className="w-full rounded-lg border border-[#e8ddec] bg-[var(--cream)] px-3 py-2 outline-none"
+                  />
+                </div>
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-2 font-semibold text-[var(--purple)]">
+                <input
+                  type="checkbox"
+                  checked={addForm.follow_up_done}
+                  onChange={(e) => setAddForm({ ...addForm, follow_up_done: e.target.checked })}
+                  className="accent-[var(--purple)]"
+                />
+                Mark Follow-up Completed
+              </label>
+
+              <div>
+                <label className="mb-1 block font-bold text-[var(--purple)]">
+                  Internal Session Notes
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={5000}
+                  value={addForm.session_notes}
+                  onChange={(e) => setAddForm({ ...addForm, session_notes: e.target.value })}
+                  placeholder="Optional notes from call, DM, or referral..."
+                  className="w-full rounded-lg border border-[#e8ddec] bg-[var(--cream)] p-3 outline-none focus:border-[var(--purple-light)]"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] pt-4">
+                <button
+                  type="button"
+                  onClick={closeAddModal}
+                  disabled={addSaving}
+                  className="cursor-pointer rounded-full border border-[var(--border)] px-5 py-2.5 font-bold text-[var(--purple)] hover:bg-[var(--cream)] disabled:opacity-60"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={addSaving}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--purple)] px-5 py-2.5 font-bold text-white hover:bg-[var(--purple-light)] disabled:opacity-60"
+                >
+                  <Plus size={14} /> {addSaving ? 'Adding...' : 'Add Lead'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Candidate Profile Drawer/Modal */}
       {selectedDetail && (

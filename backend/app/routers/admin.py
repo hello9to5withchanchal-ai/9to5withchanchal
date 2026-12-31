@@ -31,6 +31,7 @@ from app.schemas import (
     BookingAdminUpdate,
     BookingOut,
     BulkSlotsCreate,
+    CandidateCreate,
     CandidateOut,
     CandidateUpdate,
     FaqItemBase,
@@ -235,6 +236,16 @@ async def get_analytics(db: AsyncSession = Depends(get_db)):
 
 
 # ---------- 2. Candidate CRM ----------
+VALID_CANDIDATE_STATUSES = {"New", "Contacted", "Interested", "Booked", "Not Interested"}
+
+
+def _phone_match_key(phone: str) -> str:
+    digits = "".join(ch for ch in phone if ch.isdigit())
+    if len(digits) >= 10:
+        return digits[-10:]
+    return digits
+
+
 @router.get("/candidates", response_model=list[CandidateOut])
 async def list_candidates(
     q: str = "",
@@ -256,6 +267,78 @@ async def list_candidates(
             )
         )
     return (await db.execute(stmt)).scalars().all()
+
+
+@router.post("/candidates", response_model=CandidateOut, status_code=status.HTTP_201_CREATED)
+async def create_candidate(payload: CandidateCreate, db: AsyncSession = Depends(get_db)):
+    clean_name = payload.full_name.strip()
+    clean_phone = payload.phone.strip()
+    clean_email = str(payload.email).lower().strip()
+    clean_education = payload.education.strip()
+    clean_problem = payload.career_problem.strip()
+    clean_service = payload.service_interest.strip() or "One-to-One Live Career Guidance"
+    clean_source = payload.source.strip() or "admin_manual"
+
+    if len(clean_name) < 2:
+        raise HTTPException(status_code=400, detail="Full name must be at least 2 characters.")
+    if len(clean_phone) < 8:
+        raise HTTPException(status_code=400, detail="Phone number must be at least 8 characters.")
+    if len(clean_education) < 2:
+        raise HTTPException(status_code=400, detail="Qualification must be at least 2 characters.")
+    if len(clean_problem) < 10:
+        raise HTTPException(status_code=400, detail="Career concern must be at least 10 characters.")
+    if payload.status not in VALID_CANDIDATE_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid candidate status")
+
+    existing_email = (
+        await db.execute(
+            select(Candidate).where(func.lower(Candidate.email) == clean_email).limit(1)
+        )
+    ).scalar_one_or_none()
+    if existing_email:
+        raise HTTPException(
+            status_code=409,
+            detail=f"A lead with email '{clean_email}' already exists ({existing_email.full_name}).",
+        )
+
+    target_phone_key = _phone_match_key(clean_phone)
+    existing_phone_rows = (
+        await db.execute(select(Candidate.id, Candidate.full_name, Candidate.phone))
+    ).all()
+    for _, existing_name, existing_phone in existing_phone_rows:
+        if existing_phone.strip() == clean_phone or (
+            len(target_phone_key) >= 8 and _phone_match_key(existing_phone) == target_phone_key
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=f"A lead with phone '{clean_phone}' already exists ({existing_name}).",
+            )
+
+    candidate = Candidate(
+        full_name=clean_name,
+        phone=clean_phone,
+        email=clean_email,
+        education=clean_education,
+        career_problem=clean_problem,
+        status=payload.status,
+        session_notes=payload.session_notes.strip(),
+        follow_up_at=payload.follow_up_at,
+        follow_up_done=payload.follow_up_done,
+    )
+    db.add(candidate)
+    await db.flush()
+
+    enquiry = Enquiry(
+        candidate_id=candidate.id,
+        service_interest=clean_service,
+        education=clean_education,
+        career_problem=clean_problem,
+        source=clean_source,
+    )
+    db.add(enquiry)
+    await db.commit()
+    await db.refresh(candidate)
+    return candidate
 
 
 @router.get("/candidates/{candidate_id}")
@@ -302,9 +385,8 @@ async def update_candidate(
     if not candidate:
         raise HTTPException(status_code=404, detail="Candidate not found")
 
-    valid_statuses = {"New", "Contacted", "Interested", "Booked", "Not Interested"}
     if payload.status is not None:
-        if payload.status not in valid_statuses:
+        if payload.status not in VALID_CANDIDATE_STATUSES:
             raise HTTPException(status_code=400, detail="Invalid candidate status")
         candidate.status = payload.status
     if payload.session_notes is not None:

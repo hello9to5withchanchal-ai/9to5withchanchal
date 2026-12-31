@@ -232,6 +232,20 @@ class CandidateOut(BaseModel):
     updated_at: datetime
 
 
+class CandidateCreate(BaseModel):
+    full_name: str = Field(min_length=2, max_length=150)
+    phone: str = Field(min_length=8, max_length=30)
+    email: EmailStr
+    education: str = Field(min_length=2, max_length=120)
+    career_problem: str = Field(min_length=10, max_length=3000)
+    service_interest: str = Field(default="One-to-One Live Career Guidance", max_length=200)
+    source: str = Field(default="admin_manual", max_length=50)
+    status: str = "New"
+    session_notes: str = Field(default="", max_length=5000)
+    follow_up_at: datetime | None = None
+    follow_up_done: bool = False
+
+
 class CandidateUpdate(BaseModel):
     status: str | None = None
     session_notes: str | None = None
